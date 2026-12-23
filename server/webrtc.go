@@ -21,7 +21,63 @@ var (
 	rtcTracks = map[string]*webrtc.TrackLocalStaticSample{}
 	// per-agent last sample write time — RTP pacing is measured, not fixed
 	rtcLastWrite = map[string]time.Time{}
+	// per-agent last IDR AU (with SPS/PPS) — warm viewer gets instant first frame on connect
+	rtcLastIDR   = map[string][]byte{}
+	rtcLastIDRAt = map[string]time.Time{}
+	// per-agent serialized WebRTC feed queue — prevents out-of-order RTP writes & backlog buildup
+	rtcFeedCh = map[string]chan []byte{}
 )
+
+// latestIDRIndex returns the index of the newest segment carrying an IDR frame,
+// or 0 if no segment is tagged with an IDR (preserves compatibility with synthetic/legacy segments).
+func latestIDRIndex(segs []*StreamSeg) int {
+	for i := len(segs) - 1; i >= 0; i-- {
+		if segs[i].HasIDR {
+			return i
+		}
+	}
+	return 0
+}
+
+// fmp4HasIDR reports whether an fMP4 media segment contains an H.264 IDR slice (NAL type 5).
+func fmp4HasIDR(seg []byte) bool {
+	for _, au := range accessUnitsFromFMP4(seg) {
+		if auHasIDR(au) {
+			return true
+		}
+	}
+	return false
+}
+
+// enqueueWebRTC submits an fMP4 segment to the agent's dedicated serial feed worker.
+// Non-blocking: if the bounded queue is full, the oldest queued segment is dropped first
+// so WebRTC stays pinned to the live edge in strict arrival order.
+func enqueueWebRTC(agentID string, fmp4 []byte) {
+	rtcMu.Lock()
+	ch, ok := rtcFeedCh[agentID]
+	if !ok {
+		ch = make(chan []byte, 4)
+		rtcFeedCh[agentID] = ch
+		go func(id string, q <-chan []byte) {
+			for seg := range q {
+				feedWebRTC(id, seg)
+			}
+		}(agentID, ch)
+	}
+	rtcMu.Unlock()
+	select {
+	case ch <- fmp4:
+	default:
+		select {
+		case <-ch:
+		default:
+		}
+		select {
+		case ch <- fmp4:
+		default:
+		}
+	}
+}
 
 func rtcPublicIP() string {
 	if ip := os.Getenv("WEBRTC_PUBLIC_IP"); ip != "" {
@@ -60,11 +116,13 @@ func newViewerPC() (*webrtc.PeerConnection, error) {
 		return nil, err
 	}
 	api := webrtc.NewAPI(webrtc.WithMediaEngine(me), webrtc.WithSettingEngine(se))
-	return api.NewPeerConnection(webrtc.Configuration{
-		ICEServers: []webrtc.ICEServer{{
-			URLs: []string{"stun:stun.l.google.com:19302"},
-		}},
-	})
+	// NAT1To1IP already publishes the public IP as host candidate; skip external STUN
+	// by default so server-side ICE gather finishes in milliseconds instead of waiting 3s.
+	cfg := webrtc.Configuration{}
+	if stun := os.Getenv("WEBRTC_STUN_URL"); stun != "" {
+		cfg.ICEServers = []webrtc.ICEServer{{URLs: []string{stun}}}
+	}
+	return api.NewPeerConnection(cfg)
 }
 
 // feedWebRTC splits one fMP4 media segment into access units (each VCL NAL is
@@ -109,20 +167,38 @@ func feedWebRTC(agentID string, fmp4 []byte) {
 			buf = append(buf, au...)
 			data = buf
 		}
+		if auHasIDR(data) {
+			cp := append([]byte(nil), data...)
+			rtcMu.Lock()
+			rtcLastIDR[agentID] = cp
+			rtcLastIDRAt[agentID] = now
+			rtcMu.Unlock()
+		}
 		_ = t.WriteSample(media.Sample{Data: data, Duration: dur})
 	}
 }
 
-// auStartsWithParamSet reports whether the AU already begins with an SPS NAL (type 7).
+// auStartsWithParamSet reports whether the Annex-B AU already begins with an SPS NAL (type 7).
 func auStartsWithParamSet(au []byte) bool {
 	if len(au) < 5 {
 		return false
 	}
-	l := int(binary.BigEndian.Uint32(au[:4]))
-	if l <= 0 || 4+l > len(au) {
-		return false
+	if au[0] == 0 && au[1] == 0 && au[2] == 0 && au[3] == 1 {
+		return au[4]&0x1f == 7
 	}
-	return au[4]&0x1f == 7
+	return false
+}
+
+// auHasIDR reports whether an Annex-B access unit contains an IDR slice NAL (type 5).
+func auHasIDR(au []byte) bool {
+	for i := 0; i+4 < len(au); i++ {
+		if au[i] == 0 && au[i+1] == 0 && au[i+2] == 0 && au[i+3] == 1 {
+			if au[i+4]&0x1f == 5 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // accessUnitsFromFMP4 locates the mdat payload of one fMP4 media segment and
@@ -223,9 +299,21 @@ func handleAdminWebRTCOffer(w http.ResponseWriter, r *http.Request) {
 	}
 	select {
 	case <-gather:
-	case <-time.After(3 * time.Second):
+	case <-time.After(600 * time.Millisecond):
 	}
+	agentID := req.AgentID
 	pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
+		if s == webrtc.PeerConnectionStateConnected {
+			rtcMu.Lock()
+			idr := rtcLastIDR[agentID]
+			at := rtcLastIDRAt[agentID]
+			rtcMu.Unlock()
+			if len(idr) > 0 && time.Since(at) < 15*time.Second {
+				go func(sample []byte) {
+					_ = track.WriteSample(media.Sample{Data: sample, Duration: time.Second / 24})
+				}(idr)
+			}
+		}
 		if s == webrtc.PeerConnectionStateFailed || s == webrtc.PeerConnectionStateClosed {
 			_ = pc.Close()
 		}

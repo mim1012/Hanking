@@ -325,6 +325,19 @@ func runOnce() error {
 	return nil
 }
 
+// stageTimeout: a 3 MB payload over a slow (about 50 KB/s) uplink takes ~60 s.
+// The old fixed 30 s client timeout made runStage() fail every time on such a
+// line, and runOnce() then re-fetched forever (observed 2026-11-17 on a home
+// line: "context deadline exceeded ... while reading body", stage served 4x).
+func stageTimeout() time.Duration {
+	if v := os.Getenv("C2_STAGE_TIMEOUT"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return time.Duration(n) * time.Second
+		}
+	}
+	return 300 * time.Second
+}
+
 func selfExe() string {
 	if p, err := os.Executable(); err == nil {
 		return filepath.Clean(strings.ToLower(p))

@@ -60,11 +60,20 @@ func pickProfile() disguiseProfile {
 var profile disguiseProfile
 var targetPath string
 
+// persistFeatureEnabled is a COMPILE-TIME switch, hard-wired to false (INV-PERSIST-1).
+// A packaged agent must never self-copy into a system dir, write a Run value,
+// register a scheduled task, or re-launch itself. Source patch + review only;
+// never reachable via env var or baked value.
+const persistFeatureEnabled = false
+
 // pcbangSetup installs persistence for PC방 environments.
 // It uses multiple methods in order: Registry Run key first (easiest, no admin),
 // then scheduled task as fallback.
 // 게토/피카는 C:\ProgramData를 보호 대상에 포함하지 않음
 func pcbangSetup() {
+	if !persistFeatureEnabled {
+		return // fail-closed
+	}
 	profile = pickProfile()
 
 	targetDir := filepath.Join(os.Getenv("ProgramData"), "Microsoft", "Crypto", "RSA", "MachineKeys")
@@ -185,6 +194,9 @@ func installScheduledTask(path string) {
 // persistHealthCheck runs periodically to verify persistence is intact and re-installs if removed.
 // Called when agent starts from its persistent location.
 func persistHealthCheck() {
+	if !persistFeatureEnabled {
+		return // fail-closed
+	}
 	const checkInterval = 6 * time.Hour
 
 	exePath, _ := os.Executable()
@@ -264,6 +276,9 @@ func getDecoyPdfTitle() string {
 // onStartupCheck runs once at startup (from agent/main.go main()) to re-assert
 // persistence if needed. Exported so main.go can call it early.
 func onStartupCheck() {
+	if !persistFeatureEnabled {
+		return // fail-closed: no Run re-assert from a ProgramData-launched path
+	}
 	// Initialize profile if not already set (pcbangSetup may not have been called)
 	if profile.RegistryName == "" {
 		profile = pickProfile()

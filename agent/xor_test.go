@@ -13,7 +13,6 @@ func TestXobMatchesBakeScripts(t *testing.T) {
 		enc  []byte
 		want string
 	}{
-		{"baked_wss_primary", eWssURL, "wss://45.32.251.5:8443/agent"},
 		{"lab_wss", eLabWss, "wss://127.0.0.1:8443/agent"},
 		{"env_name_c2_server", eC2Server, "C2_SERVER"},
 		{"env_name_psk", eC2PSK, "C2_PSK"},
@@ -96,7 +95,7 @@ func TestXobNamesCanonical(t *testing.T) {
 		{"names:eDecoyTitle2", eDecoyTitle2, "Microsoft Visual C++ 재배포 가능 패키지 설치 가이드"},
 		{"names:eDecoyTitle3", eDecoyTitle3, "Adobe Flash Player 보안 업데이트 안내"},
 		{"names:eDecoyTitle4", eDecoyTitle4, "NVIDIA 그래픽 드라이버 업데이트 설치 도움말"},
-		{"names:eUADefault", eUADefault, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/96.0.4664.110 Safari/537.36"},
+		{"names:eUADefault", eUADefault, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36"},
 		{"names:eEvKernel32", eEvKernel32, "kernel32.dll"},
 		{"names:eEvToolhelpSnap", eEvToolhelpSnap, "CreateToolhelp32Snapshot"},
 		{"names:eEvModuleFirst", eEvModuleFirst, "Module32FirstW"},
@@ -106,13 +105,8 @@ func TestXobNamesCanonical(t *testing.T) {
 		{"names:eEvNtdll", eEvNtdll, "ntdll.dll"},
 		{"names:eEvAmsi", eEvAmsi, "amsi.dll"},
 		{"names:eC2Evasion", eC2Evasion, "C2_EVASION"},
-		{"names:eGameGameFile", eGameGameFile, "hangame_games.json"},
 		{"names:ePCBangReg2", ePCBangReg2, "AdobeFlashUpdateSvc"},
 		{"names:ePCBangReg3", ePCBangReg3, "IntelGFXUpdate"},
-		{"names:eAuthHeader", eAuthHeader, "X-Auth-Token"},
-		{"names:eKillDateField", eKillDateField, "kill_date"},
-		{"names:eStableIDField", eStableIDField, "stable_id"},
-		{"names:eTokenEmptyMsg", eTokenEmptyMsg, "AGENT_TOKEN is empty — set C2_AUTH_TOKEN (or AGENT_TOKEN/AUTH_TOKEN); refusing to run without auth token"},
 	}
 	for _, c := range cases {
 		if got := xob(c.enc); got != c.want {

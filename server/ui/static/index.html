@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="ko">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -9,110 +9,254 @@
 </head>
 <body class="booted">
 
-<!-- 登录界面 (login gate) -->
+<!-- Login gate -->
 <div id="login-view" class="login-view hidden">
   <div class="login-card">
     <div class="login-logo"></div>
     <div class="login-title" data-i18n="app">DocViewer</div>
-    <div class="login-sub" data-i18n="login.sub">请输入访问授权码，进行连接</div>
-    <input id="login-token" type="password" class="login-input" autocomplete="off"
-           placeholder="访问授权码" data-i18n-ph="login.ph">
-    <div class="login-error" id="login-err" class="hidden"></div>
-    <button id="login-btn" class="login-btn" data-i18n="login.btn">连接</button>
+    <div class="login-sub" data-i18n="login.sub">아이디/비밀번호 또는 인증 키로 연결하세요</div>
+    <div class="login-tabs">
+      <button type="button" class="login-tab active" id="login-tab-pw" data-i18n="login.tab.pw">아이디 / 비밀번호</button>
+      <button type="button" class="login-tab" id="login-tab-token" data-i18n="login.tab.token">인증 키</button>
+    </div>
+    <div id="login-panel-pw" class="login-field-stack">
+      <input id="login-user" type="text" class="login-input" autocomplete="username"
+             placeholder="아이디" data-i18n-ph="login.user.ph">
+      <input id="login-pass" type="password" class="login-input" autocomplete="current-password"
+             placeholder="비밀번호" data-i18n-ph="login.pass.ph">
+      <div class="login-hint hidden" id="login-pw-hint" data-i18n="login.pw.unconfigured">서버에 ADMIN_USER / ADMIN_PASS(또는 ADMIN_PASS_HASH)가 아직 설정되지 않았습니다. 인증 키 탭으로 접속하세요.</div>
+    </div>
+    <div id="login-panel-token" class="login-field-stack hidden">
+      <input id="login-token" type="password" class="login-input" autocomplete="off"
+             placeholder="접속 인증 키" data-i18n-ph="login.ph">
+    </div>
+    <div class="login-error hidden" id="login-err"></div>
+    <button id="login-btn" class="login-btn" data-i18n="login.btn">연결</button>
   </div>
 </div>
 
-<!-- 主界面 -->
+<!-- Main app -->
 <div id="app-view" class="app hidden">
 
-  <!-- 顶部工具栏 -->
+  <!-- Top toolbar -->
   <div class="toolbar">
+    <button class="toolbar-btn mobile-only" id="btn-toggle-sidebar" title="목록">☰</button>
     <span class="toolbar-title">DocViewer</span>
     <div class="toolbar-sep"></div>
-    <button class="toolbar-btn" id="tab-screen" data-i18n="tab.screen">远程桌面</button>
-    <button class="toolbar-btn" id="tab-file" data-i18n="tab.file">文件管理</button>
-    <button class="toolbar-btn" id="tab-process" data-i18n="tab.process">进程</button>
+    <button class="toolbar-btn active" id="tab-screen" data-i18n="tab.screen">원격 화면</button>
+    <button class="toolbar-btn" id="tab-multi" data-i18n="tab.multi">멀티뷰 2×2</button>
+    <button class="toolbar-btn" id="tab-fleet" data-i18n="tab.fleet">매장 / 에이전트</button>
     <div class="toolbar-sep"></div>
-    <button class="toolbar-btn" id="btn-refresh" data-i18n="btn.refresh">刷新</button>
+    <button class="toolbar-btn" id="btn-refresh" data-i18n="btn.refresh">새로고침</button>
     <div class="toolbar-spacer"></div>
     <div class="conn-status">
       <div class="conn-dot" id="conn-dot"></div>
-      <span id="conn-text" data-i18n="status.connected">已连接</span>
+      <span id="conn-text" data-i18n="status.connected">연결됨</span>
     </div>
     <div class="toolbar-sep"></div>
-    <button class="lang-btn" id="lang-zh">中文</button>
+    <button class="toolbar-btn" id="btn-toggle-info" data-i18n="btn.info">정보</button>
     <button class="lang-btn" id="lang-ko">한국어</button>
+    <button class="lang-btn" id="lang-zh">中文</button>
+    <span class="auth-user hidden" id="auth-user"></span>
+    <button class="lang-btn" id="btn-logout" data-i18n="btn.logout">로그아웃</button>
   </div>
 
   <div class="main">
 
-    <!-- 左侧设备列表 -->
-    <div class="sidebar">
+    <!-- Left sidebar -->
+    <div class="sidebar" id="sidebar">
       <div class="sidebar-header">
-        <span data-i18n="sidebar.title">设备列表</span>
+        <span data-i18n="sidebar.title">장비 목록</span>
         <span class="badge" id="dev-count">0</span>
       </div>
-      <div class="sidebar-search">
-        <input type="text" id="dev-search" data-i18n-ph="search" placeholder="搜索...">
+
+      <div class="sidebar-summary" id="sidebar-summary">
+        <span class="sum-chip" id="sum-total">전체 0</span>
+        <span class="sum-chip sum-online" id="sum-online">온라인 0</span>
+        <span class="sum-chip sum-card" id="sum-card">한게임 0</span>
       </div>
+
+      <div class="sidebar-controls">
+        <div class="sidebar-search">
+          <input type="text" id="dev-search" data-i18n-ph="search" placeholder="좌석명 / IP 검색...">
+          <label class="card-toggle">
+            <input type="checkbox" id="only-card" checked>
+            <span data-i18n="filter.gameonly">한게임만</span>
+          </label>
+        </div>
+        <div class="sidebar-store-row">
+          <select id="store-filter" class="store-select" aria-label="Store filter">
+            <option value="">전체 매장</option>
+          </select>
+        </div>
+        <div class="game-chips" id="game-chips"></div>
+      </div>
+
       <div class="dev-list" id="dev-list"></div>
     </div>
 
-    <!-- 中央区域 -->
+    <!-- Center area -->
     <div class="remote-area">
+
+      <!-- Single view pane -->
       <div id="pane-screen" class="tab-content active">
+        <div class="viewer-hud" id="viewer-hud">
+          <div class="hud-left">
+            <span class="hud-seat" id="hud-seat">-</span>
+            <span class="hud-pill hud-proto hidden" id="hud-proto">-</span>
+            <span class="hud-metric" id="hud-res">-</span>
+            <span class="hud-metric" id="hud-fps">-</span>
+            <span class="hud-metric hud-ttff" id="hud-ttff">-</span>
+          </div>
+          <div class="hud-right">
+            <div class="mode-group" id="mode-group" title="전송 모드">
+              <button class="hud-btn active" data-mode="auto">AUTO</button>
+              <button class="hud-btn" data-mode="mse">MSE</button>
+              <button class="hud-btn" data-mode="webrtc">RTC</button>
+            </div>
+            <button class="hud-btn" id="btn-fit" data-i18n="hud.fit">맞춤</button>
+            <button class="hud-btn" id="btn-add-multi" data-i18n="hud.addmulti">+2×2</button>
+            <button class="hud-btn" id="btn-snap" data-i18n="hud.snap">스냅샷</button>
+            <button class="hud-btn" id="btn-reconnect" data-i18n="hud.reconnect">재연결</button>
+            <button class="hud-btn" id="btn-fullscreen" data-i18n="hud.fullscreen">전체화면</button>
+          </div>
+        </div>
         <div class="remote-screen">
-          <div class="remote-screen-inner">
-            <div class="screen-placeholder">
-              <div id="live-screen" class="fake-desktop">
-                <span class="connecting-msg" data-i18n="screen.connecting">等待连接...选择一个设备查看远程桌面。</span>
-              </div>
+          <div class="screen-placeholder" id="screen-stage">
+            <div id="live-screen" class="fake-desktop">
+              <span class="connecting-msg" data-i18n="screen.connecting">장비를 선택하면 원격 화면을 볼 수 있습니다.</span>
             </div>
           </div>
         </div>
       </div>
-      <div id="pane-file" class="tab-content panel-page hidden">
-        <div class="file-toolbar">
-          <span class="file-path-span" data-i18n="tab.file">文件管理</span>
+
+      <!-- Multiview 2x2 pane -->
+      <div id="pane-multi" class="tab-content hidden">
+        <div class="multi-toolbar">
+          <span class="multi-title" data-i18n="multi.title">2×2 동시 모니터링 (최대 4대 · 클릭 시 즉시 확대)</span>
+          <div class="toolbar-spacer"></div>
+          <button class="hud-btn" id="btn-multi-autofill" data-i18n="multi.autofill">상위 4대 자동 채우기</button>
+          <button class="hud-btn" id="btn-multi-clear" data-i18n="multi.clear">전체 비우기</button>
         </div>
-        <div class="file-browser" id="file-content">
-          <div class="muted" data-i18n="file.todo">请选择一个设备并点击 Go 浏览文件。</div>
+        <div class="multi-grid" id="multi-grid"></div>
+      </div>
+
+      <!-- Fleet (stores + our agents) pane -->
+      <div id="pane-fleet" class="tab-content hidden">
+        <div class="fleet-toolbar">
+          <span class="multi-title" data-i18n="fleet.title">매장별 현황 · 우리 에이전트</span>
+          <span class="fleet-updated mono" id="fleet-updated">-</span>
+          <div class="toolbar-spacer"></div>
+          <button class="hud-btn" id="btn-fleet-refresh" data-i18n="btn.refresh">새로고침</button>
+        </div>
+        <div class="fleet-scroll">
+          <div class="fleet-kpis" id="fleet-kpis"></div>
+
+          <div class="fleet-section">
+            <div class="fleet-sec-hdr">
+              <span data-i18n="fleet.stores.title">매장별 현황</span>
+              <span class="badge" id="fleet-store-count">0</span>
+              <button class="hud-btn hidden" id="btn-fleet-clear-store" data-i18n="fleet.clearstore">필터 해제</button>
+            </div>
+            <div class="fleet-table-wrap">
+              <table class="fleet-table" id="fleet-store-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th data-i18n="fleet.col.store">매장명</th>
+                    <th data-i18n="fleet.col.family">계열</th>
+                    <th data-i18n="fleet.col.server">서버 / 대역</th>
+                    <th data-i18n="fleet.col.our">우리 에이전트</th>
+                    <th data-i18n="fleet.col.game">한게임</th>
+                    <th data-i18n="fleet.col.broker">브로커</th>
+                    <th data-i18n="fleet.col.rate">가동률</th>
+                  </tr>
+                </thead>
+                <tbody id="fleet-store-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="fleet-section">
+            <div class="fleet-sec-hdr">
+              <span data-i18n="fleet.agents.title">우리 에이전트 (agent-*)</span>
+              <span class="badge" id="fleet-agent-count">0</span>
+              <span class="fleet-pill store hidden" id="fleet-active-store"></span>
+            </div>
+            <div class="fleet-controls">
+              <div class="fleet-chips" id="fleet-status-chips">
+                <button type="button" class="game-chip active" data-status="all" data-i18n="fleet.filter.all">전체</button>
+                <button type="button" class="game-chip" data-status="online" data-i18n="state.online">온라인</button>
+                <button type="button" class="game-chip" data-status="offline" data-i18n="state.offline">오프라인</button>
+                <button type="button" class="game-chip" data-status="game" data-i18n="fleet.filter.game">한게임중</button>
+              </div>
+              <input type="text" id="fleet-search" class="fleet-search" data-i18n-ph="fleet.search" placeholder="호스트명 / 매장 / IP / ID 검색...">
+            </div>
+            <div class="fleet-table-wrap">
+              <table class="fleet-table" id="fleet-agent-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th data-i18n="info.state">상태</th>
+                    <th data-i18n="info.host">호스트명</th>
+                    <th data-i18n="info.store">매장</th>
+                    <th data-i18n="fleet.col.ip">IP</th>
+                    <th data-i18n="mode.game">실행 게임</th>
+                    <th data-i18n="fleet.col.veros">버전 / OS</th>
+                    <th data-i18n="info.user">사용자</th>
+                    <th data-i18n="mode.last">최근 접속</th>
+                    <th data-i18n="fleet.col.action">동작</th>
+                  </tr>
+                </thead>
+                <tbody id="fleet-agent-body"></tbody>
+              </table>
+            </div>
+          </div>
         </div>
       </div>
-      <div id="pane-process" class="tab-content panel-page hidden">
-        <div class="proc-toolbar">
-          <span data-i18n="tab.process">进程</span>
-          <button id="proc-refresh" class="toolbar-btn" data-i18n="btn.refresh">刷新</button>
-        </div>
-        <div class="proc-table-wrap" id="proc-content">
-          <div class="muted" data-i18n="proc.todo">进程列表功能将在后续版本开放。</div>
-        </div>
-      </div>
+
+      <!-- Bottom status bar -->
       <div class="statusbar">
-        <div class="status-item"><span class="status-key">Server:</span><span class="status-val" id="st-server">-</span></div>
+        <div class="status-item"><span class="status-key">Server:</span><span class="status-val mono" id="st-server">-</span></div>
         <div class="status-item"><span class="status-key">Devices:</span><span class="status-val" id="st-online">0</span></div>
-        <div class="status-item"><span class="status-key">Key:</span><span class="status-val" id="st-ver">-</span></div>
-        <div class="status-item" style="margin-left:auto;"><span class="status-key">Status:</span><span class="status-val" id="st-state">ok</span></div>
+        <div class="status-item"><span class="status-key">Stream:</span><span class="status-val mono" id="st-ver">-</span></div>
+        <div class="status-item" style="margin-left:auto;"><span class="status-key">Status:</span><span class="status-val" id="st-state">ready</span></div>
       </div>
     </div>
 
-    <!-- 右侧信息面板 -->
-    <div class="right-panel">
+    <!-- Right info panel -->
+    <div class="right-panel" id="right-panel">
       <div class="panel-section">
-        <div class="panel-section-header" data-i18n="info.title">设备信息</div>
+        <div class="panel-section-header" data-i18n="info.title">장비 정보</div>
         <div class="panel-section-body">
-          <div class="panel-row"><span class="panel-label" data-i18n="info.host">主机名</span><span class="panel-value" id="info-host">-</span></div>
-          <div class="panel-row"><span class="panel-label" data-i18n="info.addr">地址</span><span class="panel-value" id="info-addr">-</span></div>
-          <div class="panel-row"><span class="panel-label" data-i18n="info.os">系统</span><span class="panel-value" id="info-os">-</span></div>
-          <div class="panel-row"><span class="panel-label" data-i18n="info.state">状态</span><span class="panel-value" id="info-state">-</span></div>
-          <div class="panel-row"><span class="panel-label" data-i18n="info.status">设备号</span><span class="panel-value mono" id="info-id">-</span></div>
+          <div class="panel-row"><span class="panel-label" data-i18n="info.host">호스트명</span><span class="panel-value" id="info-host">-</span></div>
+          <div class="panel-row"><span class="panel-label" data-i18n="info.store">매장</span><span class="panel-value" id="info-store">-</span></div>
+          <div class="panel-row"><span class="panel-label" data-i18n="info.addr">공인 IP</span><span class="panel-value mono" id="info-addr">-</span></div>
+          <div class="panel-row"><span class="panel-label" data-i18n="info.ips">로컬 IP</span><span class="panel-value mono" id="info-ips">-</span></div>
+          <div class="panel-row"><span class="panel-label" data-i18n="info.user">사용자</span><span class="panel-value" id="info-user">-</span></div>
+          <div class="panel-row"><span class="panel-label" data-i18n="info.os">OS</span><span class="panel-value" id="info-os">-</span></div>
+          <div class="panel-row"><span class="panel-label" data-i18n="info.verpid">버전 / PID</span><span class="panel-value mono" id="info-ver-pid">-</span></div>
+          <div class="panel-row"><span class="panel-label" data-i18n="info.state">상태</span><span class="panel-value" id="info-state">-</span></div>
+          <div class="panel-row"><span class="panel-label" data-i18n="info.agentid">에이전트 ID</span><span class="panel-value mono" id="info-agent-id">-</span></div>
+          <div class="panel-row"><span class="panel-label" data-i18n="info.status">스트림 ID</span><span class="panel-value mono" id="info-id">-</span></div>
         </div>
       </div>
       <div class="panel-section">
-        <div class="panel-section-header" data-i18n="mode.title">连接信息</div>
+        <div class="panel-section-header" data-i18n="mode.title">연결 정보</div>
         <div class="panel-section-body">
-          <div class="panel-row"><span class="panel-label" data-i18n="mode.game">运行状态</span><span class="panel-value" id="info-game">-</span></div>
-          <div class="panel-row"><span class="panel-label" data-i18n="mode.last">最后在线</span><span class="panel-value" id="info-last">-</span></div>
+          <div class="panel-row"><span class="panel-label" data-i18n="mode.game">실행 게임</span><span class="panel-value" id="info-game">-</span></div>
+          <div class="panel-row"><span class="panel-label" data-i18n="mode.last">최근 접속</span><span class="panel-value mono" id="info-last">-</span></div>
+          <div class="panel-row"><span class="panel-label" data-i18n="mode.rfb">RFB 상태</span><span class="panel-value" id="info-rfb">-</span></div>
+        </div>
+      </div>
+      <div class="panel-section">
+        <div class="panel-section-header" data-i18n="diag.title">스트림 계측 (TTFF)</div>
+        <div class="panel-section-body">
+          <div class="panel-row"><span class="panel-label" data-i18n="diag.proto">전송 경로</span><span class="panel-value mono" id="diag-proto">-</span></div>
+          <div class="panel-row"><span class="panel-label" data-i18n="diag.cmd">명령 응답</span><span class="panel-value mono" id="diag-cmd">-</span></div>
+          <div class="panel-row"><span class="panel-label" data-i18n="diag.init">Init 수신</span><span class="panel-value mono" id="diag-init">-</span></div>
+          <div class="panel-row"><span class="panel-label" data-i18n="diag.media">첫 Media</span><span class="panel-value mono" id="diag-media">-</span></div>
+          <div class="panel-row"><span class="panel-label" data-i18n="diag.ttff">첫 화면(TTFF)</span><span class="panel-value mono" id="diag-ttff">-</span></div>
         </div>
       </div>
     </div>

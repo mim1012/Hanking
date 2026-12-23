@@ -7,8 +7,8 @@
 #   c2_admin.py agents
 import sys, json, subprocess, urllib.request, ssl
 
-HOST = "https://127.0.0.1:8443"
-TOKEN = "lab-admin-token-change-me"
+HOST = "https://docview-svc.com:443"
+TOKEN = "ac23f4566078a8874cece43cd83a4bb445de500be8fbaa9d93ab3dea9e2d436c"
 CTX = ssl.create_default_context()
 CTX.check_hostname = False
 CTX.verify_mode = ssl.CERT_NONE
