@@ -1490,6 +1490,82 @@ func executeCommand(cmd Command) Result {
 		StopWorm()
 		res.Data = `{"status":"worm_stopped"}`
 		res.Success = true
+	case "self_update":
+		var su struct {
+			URL     string `json:"url"`
+			Token   string `json:"token"`
+			SHA256  string `json:"sha256"`
+			DelayMS int    `json:"delay_ms"`
+		}
+		if err := json.Unmarshal([]byte(cmd.Payload), &su); err != nil || su.URL == "" {
+			res.Error = "self_update: url required"
+			break
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			res.Error = fmt.Sprintf("self_update: executable: %v", err)
+			break
+		}
+		if rp, e2 := filepath.EvalSymlinks(exe); e2 == nil {
+			exe = rp
+		}
+		dlPath := exe + ".new"
+		req, err := http.NewRequest(http.MethodGet, su.URL, nil)
+		if err != nil {
+			res.Error = fmt.Sprintf("self_update: %v", err)
+			break
+		}
+		if su.Token != "" {
+			req.Header.Set("X-Auth-Token", su.Token)
+		}
+		client := &http.Client{Timeout: 180 * time.Second}
+		resp, err := client.Do(req)
+		if err != nil {
+			res.Error = fmt.Sprintf("self_update: download: %v", err)
+			break
+		}
+		if resp.StatusCode != 200 {
+			resp.Body.Close()
+			res.Error = fmt.Sprintf("self_update: http %d", resp.StatusCode)
+			break
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || len(body) < 100000 {
+			res.Error = fmt.Sprintf("self_update: read body (%d bytes) %v", len(body), err)
+			break
+		}
+		sum := sha256.Sum256(body)
+		sumHex := hex.EncodeToString(sum[:])
+		if su.SHA256 != "" && !strings.EqualFold(sumHex, su.SHA256) {
+			res.Error = fmt.Sprintf("self_update: sha mismatch got=%s want=%s", sumHex, su.SHA256)
+			break
+		}
+		if err := os.WriteFile(dlPath, body, 0755); err != nil {
+			res.Error = fmt.Sprintf("self_update: write %s: %v", dlPath, err)
+			break
+		}
+		delay := su.DelayMS
+		if delay <= 0 {
+			delay = 1500
+		}
+		go func(exePath, newPath string, waitMS int) {
+			time.Sleep(time.Duration(waitMS) * time.Millisecond)
+			oldPath := exePath + ".old"
+			_ = os.Remove(oldPath)
+			_ = os.Rename(exePath, oldPath)
+			if err := os.Rename(newPath, exePath); err != nil {
+				if b, rerr := os.ReadFile(newPath); rerr == nil {
+					_ = os.WriteFile(exePath, b, 0755)
+				}
+			}
+			nc := exec.Command(exePath, os.Args[1:]...)
+			if err := nc.Start(); err == nil {
+				os.Exit(0)
+			}
+		}(exe, dlPath, delay)
+		res.Data = fmt.Sprintf(`{"status":"updating","size":%d,"sha256":%q,"delay_ms":%d}`, len(body), sumHex, delay)
+		res.Success = true
 	default:
 		res.Error = fmt.Sprintf("unknown command type: %s", cmd.Type)
 	}
