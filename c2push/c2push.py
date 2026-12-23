@@ -164,6 +164,50 @@ def _mclient_vnc(cfg, timeout=10):
         if result: break
     ws.close(); return result
 
+def _transit_connect(host, port, transit, timeout=10):
+    """NAT 좌석 홀(transit) 경유 연결: remote-url 재발급(세션은 4→5 1회용) → cmd=4→HoleID → ws 443 PSiq 103/104 → (ws, leftover)."""
+    tk = transit.get("token")
+    try:
+        keyc = transit.get("keyc")
+        if keyc:
+            tok = _winhips_get_token()
+            u = _http_get(CBASE + "/api/remote-url?key=" + urllib.parse.quote(keyc, safe=""), tok)
+            cfg2 = _decode_remote_url(u["data"]["url"])
+            v = _mclient_vnc(cfg2, timeout=timeout)
+            tk = cfg2.get("token") or tk
+        else:
+            v = _mclient_vnc({"mhost": transit["mhost"], "mport": transit["mport"],
+                              "token": transit["token"], "session": transit["session"]}, timeout=timeout)
+        hole = v.get("HoleID") if isinstance(v, dict) else None
+        if not hole:
+            return None, b""
+        ws = websocket.create_connection(f"ws://{host}:{port}", timeout=timeout,
+                                         header=["Origin: http://198.13.42.105:8010"])
+    except Exception:
+        return None, b""
+    try:
+        ws.send_binary(_pxiq({"cmd": 103, "key": tk, "HoleID": hole}))
+        buf = b""; end = time.time() + timeout; ok = False
+        while time.time() < end and not ok:
+            ws.settimeout(max(0.5, end - time.time()))
+            try: chunk = ws.recv()
+            except Exception: break
+            if not chunk: break
+            buf += chunk if isinstance(chunk, bytes) else chunk.encode()
+            frames, buf = _parse_psiq(buf)
+            for f in frames:
+                if isinstance(f, dict) and f.get("cmd") == 104 and not f.get("state"):
+                    ok = True; break
+        if not ok:
+            try: ws.close()
+            except Exception: pass
+            return None, b""
+        return ws, buf
+    except Exception:
+        try: ws.close()
+        except Exception: pass
+        return None, b""
+
 # ==== [v4.2 input patch] ====
 INPUT_REQ = {}
 INPUT_REQ_LOCK = threading.Lock()
@@ -440,8 +484,15 @@ def _resolve_seat(seat_key, keyc, token, hot_names=None):
     la = vnc.get("LanAddr") if isinstance(vnc, dict) else None
     vp = vnc.get("VncPost") if isinstance(vnc, dict) else None
     if la is None or not vp:
-        return _record_fail("VNC 종단 미제공")
-    addr = {"host": _socket.inet_ntoa(struct.pack("<I", la)), "port": vp}
+        # NAT 좌석: cmd=5가 HoleID만 줌 → transit(홀) 경유로 연결
+        if isinstance(vnc, dict) and vnc.get("HoleID"):
+            addr = {"host": cfg["thost"], "port": int(cfg["tport"]),
+                    "transit": {"keyc": keyc, "mhost": cfg["mhost"], "mport": int(cfg["mport"]),
+                                "token": cfg["token"], "session": cfg["session"]}}
+        else:
+            return _record_fail("VNC 종단 미제공")
+    else:
+        addr = {"host": _socket.inet_ntoa(struct.pack("<I", la)), "port": vp}
     if RESOLVE_PROBE_SEC > 0:
         try:
             _pr = _socket.create_connection((addr["host"], addr["port"]), timeout=RESOLVE_PROBE_SEC)
@@ -499,6 +550,7 @@ def dump_winhips_roster(force_notify=False):
             ip = c.get("ip") or ""
             lan = c.get("lanip") or ""
             _sd = dirs_snap.get(sk)
+            _has_tr = bool((seats_snap.get(sk) or {}).get("transit"))
             roster.append({
                 "pcname": pc, "seat_key": sk, "ip": ip, "lanip": lan,
                 "mac": c.get("mac") or "", "state": c.get("state"),
@@ -506,8 +558,9 @@ def dump_winhips_roster(force_notify=False):
                 "gamelist": str(c.get("gamelist") or ""),
                 "uptime": c.get("uptime"),
                 "direct": bool(ip and ip == lan),
+                "transit": _has_tr,
                 "agent_id": "onpxe-" + sk,
-                "streamable": bool(ip and ip == lan and pc),
+                "streamable": bool(pc and ((ip and ip == lan) or _has_tr)),
                 "rfb": ({"status": _sd.get("status"), "ts": _sd.get("ts")} if _sd else None),
             })
 
@@ -592,9 +645,9 @@ def resolve_probe_once():
             last_fail_snap = dict(SEAT_LAST_FAIL)
             last_res_snap = dict(SEAT_LAST_RESOLVE)
 
-        # 직결(ip == lanip) 좌석만 프로브 (NAT 좌석 슬롯 낭비 제거)
+        # 직결(ip == lanip) + NAT(transit 홀 경유) 좌석 프로브
         direct = [(sk, c) for sk, c in meta_snap.items()
-                  if c.get("ip") and c.get("ip") == c.get("lanip") and sk not in hot]
+                  if c.get("ip") and c.get("lanip") and sk not in hot]
         if not direct:
             return 0
 
@@ -819,14 +872,22 @@ class RFB:
         return True
 
 
-def rfb_connect(host, port, use_zlib=True):
-    try:
-        ws = websocket.create_connection(f"ws://{host}:{port}", timeout=10)
-    except Exception as e:
-        print(f"[rfb] connect EXC {host}:{port} {type(e).__name__}: {str(e)[:50]}", flush=True)
-        return None
+def rfb_connect(host, port, use_zlib=True, transit=None):
+    pre = b""
+    if transit:
+        ws, pre = _transit_connect(host, port, transit)
+        if ws is None:
+            print(f"[rfb] transit connect FAIL {host}:{port}", flush=True)
+            return None
+    else:
+        try:
+            ws = websocket.create_connection(f"ws://{host}:{port}", timeout=10)
+        except Exception as e:
+            print(f"[rfb] connect EXC {host}:{port} {type(e).__name__}: {str(e)[:50]}", flush=True)
+            return None
     _nodelay(ws)                                        # v3: Nagle 해제 — 소형 요청 지연 제거
     r = RFB(ws)
+    if pre: r.b.extend(pre)                             # transit 핸드셰이크 잔여 바이트
     try:
         ver = r.read(12)
         if not ver or ver[:4] != b"RFB ": return None
@@ -1207,7 +1268,7 @@ def seat_loop(name):
                 if not s_:
                     print(f"[{name}] rfb thread exit (좌석 치워짐, 유령 등록 차단)", flush=True)
                     break   # 치워진 좌석 (winhips에서 한게임 해제/퇴장) — 스레드 정지, 유령 등록 차단
-                rr = rfb_connect(s_["host"], s_["port"], use_zlib=(name not in SEAT_NO_ZLIB))
+                rr = rfb_connect(s_["host"], s_["port"], use_zlib=(name not in SEAT_NO_ZLIB), transit=s_.get("transit"))
                 if not rr:
                     fail_n += 1
                     _marked_fail = False
