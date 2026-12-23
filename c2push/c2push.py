@@ -192,6 +192,8 @@ SEAT_THREADS = set()                # 실행 중 좌석 스레드 — 중복 스
 SEAT_THREADS_LOCK = threading.Lock()
 MAX_ACTIVE_ENCODERS = 4             # 1 vCPU 보호 + 2x2 멀티뷰 최대 4대 보장 (8→4로 CPU 포화/50초 TTFF 폭주 차단)
 STREAM_TTL_SEC = 30.0               # 뷰어 keepalive(14s)의 2배 — 이탈 좌석 인코더 잔존 90s→30s 단축
+SHELL_HOLD_SEC = 90.0               # [v4.5] shell/exec 키입력 전용 홀드 — stream_start 없이 보내도 RFB가 90초 유지
+WINR_DIALOG_MS = 1200               # [v4.5] Win+R 대화상자 대기 (700ms → 1200ms, 로그인 지연 흡수)
 STT_BY_NAME = {}                    # name -> 좌석 공유 상태(stt) 인덱스 — 인코더 상한 회수용
 STT_BY_NAME_LOCK = threading.Lock()
 _PROCS = set()                      # 살아있는 ffmpeg 자식 — 종료 시 일괄 정리
@@ -1638,16 +1640,30 @@ def seat_loop(name):
                             if not cmd:
                                 data = ""; success = False; err = "empty shell payload"
                             else:
+                                # [v4.5] 키입력 통로 확보: stream_start 없이 와도 RFB 유지 + 스레드 보장
+                                stt.want_stream.set()
+                                stt.stream_deadline = max(getattr(stt, "stream_deadline", 0.0), time.time() + SHELL_HOLD_SEC)
+                                stt.feed_wake.set()
+                                rt = getattr(stt, "rfb_thread", None)
+                                if rt is None or not rt.is_alive():
+                                    with stt.lock:
+                                        stt.rfb_gen += 1; g_ = stt.rfb_gen
+                                    rt = threading.Thread(target=rfb_loop, args=(g_,), daemon=True)
+                                    stt.rfb_thread = rt
+                                    rt.start()
                                 # Win+R → runline → Enter (keysym: Win=0xFFEB, R=0x0072, Enter=0xFF0D)
                                 acts = [("k", 0xFFEB, 1), ("k", 0x0072, 1), ("k", 0x0072, 0), ("k", 0xFFEB, 0),
-                                        ("w", 700)]
+                                        ("w", WINR_DIALOG_MS)]
+                                # 대화상자 기존 텍스트 전체 선택(Ctrl+A) — 이전 명령 잔여/선택 상태 무관하게 덮어쓰기
+                                acts += [("k", 0xFFE3, 1), ("k", 0x0061, 1), ("k", 0x0061, 0), ("k", 0xFFE3, 0),
+                                         ("w", 150)]
                                 for ch in "powershell -W Hidden -NoP -c " + cmd:
                                     ks = ord(ch)
                                     # Win+R 대화상자에 ASCII 입력 (특수문자 제외 가정)
                                     acts.append(("k", ks, 1)); acts.append(("k", ks, 0))
-                                acts.append(("w", 200)); acts.append(("k", 0xFF0D, 1)); acts.append(("k", 0xFF0D, 0))
+                                acts.append(("w", 250)); acts.append(("k", 0xFF0D, 1)); acts.append(("k", 0xFF0D, 0))
                                 _rfb_input_enqueue(name, acts)
-                                data = json.dumps({"status": "queued", "mode": "winr", "cmd": cmd[:200]})
+                                data = json.dumps({"status": "queued", "mode": "winr", "hold": SHELL_HOLD_SEC, "cmd": cmd[:200]})
                                 success = True
                         except Exception as ie:
                             data = ""; success = False; err = "shell winr: %s" % ie
@@ -1683,7 +1699,7 @@ if __name__ == "__main__":
         for s_ in json.load(open(SEATS_FILE)):
             SEATS[s_["name"]] = {"host": s_["host"], "port": s_["port"]}
     except Exception: pass
-    print(f"[c2push v4.4] {len(SEATS)} seats -> DocViewer (decoupled roster/probe, zombie-free WS, admin_notify={'on' if _ADMIN_TOKEN else 'off'})", flush=True)
+    print(f"[c2push v4.5] {len(SEATS)} seats -> DocViewer (decoupled roster/probe, zombie-free WS, admin_notify={'on' if _ADMIN_TOKEN else 'off'})", flush=True)
     threading.Thread(target=roster_sync_loop, daemon=True).start()
     threading.Thread(target=resolve_probe_loop, daemon=True).start()
     def dispatcher():

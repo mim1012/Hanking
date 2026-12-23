@@ -440,6 +440,7 @@
     this.ws = null;
     this.lastAppend = 0;
     this.lastCmdAt = 0;
+    this._lastJpegSha = "";
 
     this.rtcPC = null;
     this.rtcProbePC = null;
@@ -614,6 +615,11 @@
 
     // 1) Fire stream_start immediately (never block viewer start on its roundtrip)
     this._kickStream(true, tok);
+
+    if (this.mode === "jpeg") {
+      this._fetchJPEG(agentId, tok);
+      return;
+    }
 
     // 2) Start transport according to mode
     if (this.mode === "webrtc") {
@@ -1273,13 +1279,19 @@
       if (r.status === 204) { setTimeout(function () { self._fetchJPEG(aId, tok); }, 200); return; }
       return r.json().then(function (f) {
         if (self.stopped || tok !== self.tokenGen) return;
+        var delay = 150;
         if (f && f.data_b64) {
-          self.el.innerHTML = '<img class="live-img" src="data:' + (f.mime || "image/jpeg") + ';base64,' + f.data_b64 + '">';
-          self.video = null;
-          if (self.tFrame === null) { self.tFrame = performance.now(); self._emit(); }
+          var same = !!(f.sha256 && f.sha256 === self._lastJpegSha);
+          if (!same) {
+            self.el.innerHTML = '<img class="live-img" src="data:' + (f.mime || "image/jpeg") + ';base64,' + f.data_b64 + '">';
+            self.video = null;
+            if (self.tFrame === null) { self.tFrame = performance.now(); self._emit(); }
+          }
+          self._lastJpegSha = f.sha256 || "";
           setConn(true);
+          delay = same ? 400 : 120;
         }
-        setTimeout(function () { self._fetchJPEG(aId, tok); }, 150);
+        setTimeout(function () { self._fetchJPEG(aId, tok); }, delay);
       });
     }).catch(function () {
       if (!self.stopped && tok === self.tokenGen) setTimeout(function () { self._fetchJPEG(aId, tok); }, 1000);
@@ -1388,7 +1400,7 @@
       var id = c.agent_id || ("onpxe-" + c.pcname);
       var r = byId[id] || null;
       var rfbFailed = !!(c.rfb && c.rfb.status === "fail");
-      var hidden = (!r || !r.online) || rfbFailed;
+      var hidden = ((!r || !r.online) && !(our && our.online)) || rfbFailed;
       if (hidden && id !== selectedId) return;
 
       var nh = normHost(c.pcname);
@@ -1451,7 +1463,8 @@
         game_active: ourActive,
         online: !!(r && r.online) || ourOnline,
         hangame: ourActive,
-        streamable: !!(r && r.online),
+        streamable: !!(r && r.online) || ourOnline,
+        stream_kind: (r && r.online) ? "h264" : (ourOnline ? "jpeg" : ""),
         rfb_status: c.rfb ? c.rfb.status : "untested",
         _suspect: suspect
       });
@@ -1498,8 +1511,9 @@
         game_active: ourActive,
         online: true,
         hangame: ourActive,
-        streamable: false,
-        rfb_status: "no-broker",
+        streamable: true,
+        stream_kind: "jpeg",
+        rfb_status: "agent-jpeg",
         _suspect: suspect
       });
     });
@@ -1748,7 +1762,7 @@
       mainPlayer = new LivePlayer(document.getElementById("live-screen"), { onUpdate: updateHUD });
     }
     if (a.online && a.streamable) {
-      mainPlayer.start(a.id, streamMode, true);
+      mainPlayer.start(a.id, a.stream_kind === "jpeg" ? "jpeg" : streamMode, true);
     } else {
       mainPlayer.stop();
       var msg = (a.online && !a.streamable) ? t("screen.nobroker") : t("screen.connecting");
@@ -1927,7 +1941,7 @@
                   (m.ttffMs !== null ? " " + m.ttffMs + "ms" : "");
               }
             });
-            slotObj.player.start(slotObj.agentId, "mse", true);
+            slotObj.player.start(slotObj.agentId, (seat && seat.stream_kind === "jpeg") ? "jpeg" : "mse", true);
           })(i, sl, bodyEl, metaEl);
         }
       }
@@ -1963,7 +1977,7 @@
       });
       if (selectedId && seatById[selectedId] && seatById[selectedId].online && seatById[selectedId].streamable) {
         if (!mainPlayer) mainPlayer = new LivePlayer(document.getElementById("live-screen"), { onUpdate: updateHUD });
-        mainPlayer.start(selectedId, streamMode, true);
+        mainPlayer.start(selectedId, seatById[selectedId].stream_kind === "jpeg" ? "jpeg" : streamMode, true);
       }
     }
   }
