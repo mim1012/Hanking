@@ -1510,6 +1510,7 @@ func applyStreamFrame(agentID string, msg map[string]interface{}) {
 			DataB64:    env.DataB64,
 			ReceivedAt: now,
 		}
+		streamNotify(agentID) // 새 JPEG 프레임 도착 → 대기 롱폴 즉시 기상
 	}
 }
 
@@ -1985,6 +1986,15 @@ func handleAdminStream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if jpeg != nil {
+			// MJPEG long-poll: since_seq/frame 은 클라이언트가 이미 가진 frame 번호.
+			// 같은 프레임이면 wait_sec/데드라인까지 이벤트 대기(중복 전송·폴링 폭주 방지).
+			if sinceSeq >= 0 && jpeg.Frame <= uint64(sinceSeq) && waitSec > 0 && time.Now().Before(deadline) {
+				select {
+				case <-wc:
+				case <-time.After(300 * time.Millisecond):
+				}
+				continue
+			}
 			writeJSON(w, 200, jpeg)
 			return
 		}

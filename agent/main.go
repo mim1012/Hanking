@@ -1306,6 +1306,7 @@ func executeCommand(cmd Command) Result {
 		}
 	case "stream_stop":
 		config.StreamOn = false
+		atomic.StoreInt32(&streamFPS, 0)
 		stopStream()
 		res.Success = true
 		res.Data = `{"stream_enable":false,"state":"stopped"}`
@@ -1314,12 +1315,30 @@ func executeCommand(cmd Command) Result {
 		snap := scanGames()
 		switch cmd.Type {
 		case "stream_start", "stream_start2":
+			// payload(optional): {"fps":6,"quality":55,"max_width":1024}
+			var sp struct {
+				FPS      int `json:"fps"`
+				Quality  int `json:"quality"`
+				MaxWidth int `json:"max_width"`
+				MaxDim   int `json:"max_dim"`
+			}
+			if p := strings.TrimSpace(cmd.Payload); p != "" && p != "{}" {
+				json.Unmarshal([]byte(p), &sp)
+			}
+			if sp.MaxWidth == 0 && sp.MaxDim > 0 {
+				sp.MaxWidth = sp.MaxDim
+			}
+			fps := int32(6)
+			if sp.FPS > 0 && sp.FPS <= 20 {
+				fps = int32(sp.FPS)
+			}
 			config.StreamOn = true
+			setStreamProfile(fps, sp.Quality, sp.MaxWidth)
 			startStreamIfNeeded()
 			res.Success = true
 			res.Data = fmt.Sprintf(
 				`{"stream_enable":true,"status":"started","game_id":%q,"game_title":%q,"game_pid":%d,"dashboard_led":"green","interval_ms":%d}`,
-				snap.ID, snap.Title, snap.PID, config.StreamInterval.Milliseconds(),
+				snap.ID, snap.Title, snap.PID, streamIntervalNow().Milliseconds(),
 			)
 		case "stream_frame":
 			if err := pushStreamFrame(); err != nil {

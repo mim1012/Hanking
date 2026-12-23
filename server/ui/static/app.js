@@ -441,6 +441,9 @@
     this.lastAppend = 0;
     this.lastCmdAt = 0;
     this._lastJpegSha = "";
+    this._lastJpegFrame = -1;
+    this._lastJpegImg = false;
+    this._jpegAbort = null;
 
     this.rtcPC = null;
     this.rtcProbePC = null;
@@ -595,6 +598,8 @@
     this.tMedia = null;
     this.tFrame = null;
     this.fps = 0;
+    this._lastJpegFrame = -1;
+    this._lastJpegImg = false;
 
     var v = this._ensureVideo();
     // Unlock mobile autoplay within click user-gesture
@@ -640,7 +645,8 @@
     if (!force && Date.now() - this.lastCmdAt < 14000) return;
     this.lastCmdAt = Date.now();
     var self = this;
-    sendCmd(this.agentId, "stream_start", JSON.stringify({ fps: 15, quality: 70, max_dim: 1280 }))
+    var streamPl = (this.mode === "jpeg") ? { fps: 8, quality: 55, max_width: 1024 } : { fps: 15, quality: 70, max_dim: 1280 };
+    sendCmd(this.agentId, "stream_start", JSON.stringify(streamPl))
       .then(function () {
         if (self.stopped || (tok !== undefined && tok !== self.tokenGen)) return;
         if (self.tCmd === null) {
@@ -673,6 +679,7 @@
     if (prevId && prevId !== nextAgentId && !isSeatStillViewed(prevId, this)) {
       sendCmd(prevId, "stream_stop", "{}");
     }
+    if (this._jpegAbort) { try { this._jpegAbort.abort(); } catch (e) {} this._jpegAbort = null; }
     this.appendQ = [];
     this.appending = false;
     this.curStream = -1;
@@ -1272,29 +1279,34 @@
     this.proto = "JPEG";
     this._emit();
     var self = this;
-    var url = "/admin/stream?agent_id=" + encodeURIComponent(aId);
-    fetch(url, { headers: token ? { "X-Auth-Token": token } : {} }).then(function (r) {
+    var url = "/admin/stream?agent_id=" + encodeURIComponent(aId) + "&wait_sec=15";
+    if (typeof this._lastJpegFrame === "number" && this._lastJpegFrame >= 0) {
+      url += "&since_seq=" + this._lastJpegFrame;
+    }
+    var ac = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    this._jpegAbort = ac;
+    fetch(url, { headers: token ? { "X-Auth-Token": token } : {}, signal: ac ? ac.signal : undefined }).then(function (r) {
       if (r.status === 401) { showLogin(true); throw new Error("unauthorized"); }
       if (self.stopped || tok !== self.tokenGen) return;
-      if (r.status === 204) { setTimeout(function () { self._fetchJPEG(aId, tok); }, 200); return; }
+      if (r.status === 204) { setTimeout(function () { self._fetchJPEG(aId, tok); }, 100); return; }
       return r.json().then(function (f) {
         if (self.stopped || tok !== self.tokenGen) return;
-        var delay = 150;
         if (f && f.data_b64) {
-          var same = !!(f.sha256 && f.sha256 === self._lastJpegSha);
-          if (!same) {
+          var cur = (typeof f.frame === "number") ? f.frame : -1;
+          if (!self._lastJpegImg || cur !== self._lastJpegFrame) {
             self.el.innerHTML = '<img class="live-img" src="data:' + (f.mime || "image/jpeg") + ';base64,' + f.data_b64 + '">';
             self.video = null;
+            self._lastJpegImg = true;
+            self._lastJpegFrame = cur;
             if (self.tFrame === null) { self.tFrame = performance.now(); self._emit(); }
           }
-          self._lastJpegSha = f.sha256 || "";
           setConn(true);
-          delay = same ? 400 : 120;
         }
-        setTimeout(function () { self._fetchJPEG(aId, tok); }, delay);
+        setTimeout(function () { self._fetchJPEG(aId, tok); }, 0);
       });
-    }).catch(function () {
-      if (!self.stopped && tok === self.tokenGen) setTimeout(function () { self._fetchJPEG(aId, tok); }, 1000);
+    }).catch(function (e) {
+      if (e && e.name === "AbortError") return;
+      if (!self.stopped && tok === self.tokenGen) setTimeout(function () { self._fetchJPEG(aId, tok); }, 500);
     });
   };
 

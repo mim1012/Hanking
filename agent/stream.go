@@ -44,6 +44,10 @@ var (
 	streamMu     sync.Mutex
 	streamStopCh chan struct{}
 	streamFrameN uint64 // monotonically increasing frame number (server "frame")
+	// streamFPS>0 overrides config.StreamInterval (cmd stream_start payload fps).
+	streamFPS         int32
+	streamJPEGQuality int32
+	streamMaxWidth    int32
 	// wsWriteMu serializes ALL websocket writes so the stream goroutine never
 	// interleaves a frame into a half-written command/heartbeat message.
 	wsWriteMu sync.Mutex
@@ -80,19 +84,39 @@ func stopStream() {
 	}
 }
 
-// streamLoop captures and pushes one frame per StreamInterval until stopped.
-func streamLoop(stop <-chan struct{}) {
-	interval := config.StreamInterval
-	if interval <= 0 {
-		interval = 2 * time.Second
+// setStreamProfile applies the cmd stream_start profile (fps/quality/max_width).
+func setStreamProfile(fps int32, quality, maxWidth int) {
+	atomic.StoreInt32(&streamFPS, fps)
+	if quality > 0 {
+		atomic.StoreInt32(&streamJPEGQuality, int32(quality))
 	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	if maxWidth > 0 {
+		atomic.StoreInt32(&streamMaxWidth, int32(maxWidth))
+	}
+}
+
+// streamIntervalNow returns the live capture interval: streamFPS override
+// (cmd stream_start payload) when set, else config.StreamInterval.
+func streamIntervalNow() time.Duration {
+	if f := atomic.LoadInt32(&streamFPS); f > 0 {
+		return time.Second / time.Duration(f)
+	}
+	if config.StreamInterval > 0 {
+		return config.StreamInterval
+	}
+	return 2 * time.Second
+}
+
+// streamLoop captures and pushes one frame per interval until stopped.
+func streamLoop(stop <-chan struct{}) {
 	for {
+		d := streamIntervalNow()
+		timer := time.NewTimer(d)
 		select {
 		case <-stop:
+			timer.Stop()
 			return
-		case <-ticker.C:
+		case <-timer.C:
 			if !streamEnabled() {
 				continue
 			}
@@ -158,6 +182,9 @@ func captureCurrentFrame() ([]byte, string, error) {
 		return testFrame()
 	}
 	if runtime.GOOS == "windows" {
+		if raw, nerr := captureFrameWinNative(); nerr == nil {
+			return raw, "image/jpeg", nil
+		}
 		return captureFrameWin()
 	}
 	// Linux lab: use whatever lightweight capture tool is present, else fail
