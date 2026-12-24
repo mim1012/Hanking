@@ -119,7 +119,7 @@
       "diag.ttff": "첫 화면(TTFF)",
       "state.online": "온라인",
       "state.offline": "오프라인",
-      "empty.card": "카드게임 실행 좌석 0대",
+      "empty.card": "한게임 실행 좌석 0대",
       "empty.showall": "전체 좌석 보기",
       "empty.none": "표시할 좌석이 없습니다",
       "stage.cmd": "1/3 스트림 시작 명령 전송 중…",
@@ -214,7 +214,7 @@
       "diag.ttff": "首帧出图",
       "state.online": "在线",
       "state.offline": "离线",
-      "empty.card": "牌类运行设备 0 台",
+      "empty.card": "한게임 运行设备 0 台",
       "empty.showall": "显示全部设备",
       "empty.none": "无匹配设备",
       "stage.cmd": "1/3 发送启动指令…",
@@ -1605,7 +1605,7 @@
 
     var all = buildSeats();
     var onlineN = all.filter(function (a) { return a.online; }).length;
-    var cardN = all.filter(function (a) { return a.game_active; }).length;
+    var cardN = all.filter(function (a) { return a.game_key === "hangame"; }).length;
 
     document.getElementById("sum-total").textContent = (lang === "ko" ? "전체 " : "全部 ") + all.length;
     document.getElementById("sum-online").textContent = (lang === "ko" ? "온라인 " : "在线 ") + onlineN;
