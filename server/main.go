@@ -1875,11 +1875,12 @@ type adminAgentView struct {
 
 func adminAgentViews(list []*Agent) []adminAgentView {
 	names := loadStoreNames()
+	onpxeIPs := loadOnpxeSeatIPs()
 	views := make([]adminAgentView, 0, len(list))
 	for _, a := range list {
 		sn := a.StoreName
 		if sn == "" {
-			if sub := agentSubnet24(a); sub != "" {
+			if sub := agentSubnet24Ex(a, onpxeIPs); sub != "" {
 				sn = names[sub]
 			}
 		}
@@ -2508,11 +2509,59 @@ func loadStoreNames() map[string]string {
 	return out
 }
 
+// loadOnpxeSeatIPs maps onpxe broker agent_id → seat public IP using
+// tools/winhips_clients.json (cwd). Broker seats register through the local
+// relay (remote_addr 127.0.0.1), so without this they cannot be placed in a /24.
+func loadOnpxeSeatIPs() map[string]string {
+	out := map[string]string{}
+	b, err := os.ReadFile("tools/winhips_clients.json")
+	if err != nil {
+		return out
+	}
+	var doc struct {
+		Clients []struct {
+			AgentID string `json:"agent_id"`
+			SeatKey string `json:"seat_key"`
+			IP      string `json:"ip"`
+		} `json:"clients"`
+	}
+	if json.Unmarshal(b, &doc) != nil {
+		return out
+	}
+	for _, c := range doc.Clients {
+		ip := strings.TrimSpace(c.IP)
+		if ip == "" {
+			continue
+		}
+		if c.AgentID != "" {
+			out[c.AgentID] = ip
+		}
+		if c.SeatKey != "" {
+			out["onpxe-"+c.SeatKey] = ip
+		}
+	}
+	return out
+}
+
+// agentSubnet24Ex is agentSubnet24 plus a fallback to the broker seat IP map.
+func agentSubnet24Ex(a *Agent, onpxe map[string]string) string {
+	if sub := agentSubnet24(a); sub != "" {
+		return sub
+	}
+	if a != nil && strings.HasPrefix(a.ID, "onpxe-") && onpxe != nil {
+		if ip := onpxe[a.ID]; ip != "" {
+			return extractSubnet24(ip)
+		}
+	}
+	return ""
+}
+
 func snapshotStores() []*storeAgg {
 	agentsMu.RLock()
 	m := map[string]*storeAgg{}
 	subnetToKey := map[string]string{}
 	unknown := &storeAgg{Name: "(미상)"}
+	onpxeIPs := loadOnpxeSeatIPs()
 
 	// Pass 1: register explicitly named/server-tagged stores and their /24 subnet index.
 	for _, a := range agents {
@@ -2527,7 +2576,7 @@ func snapshotStores() []*storeAgg {
 				Name:   a.StoreName,
 				Server: a.StoreServer,
 				Seq:    a.StoreSeq,
-				Subnet: agentSubnet24(a),
+				Subnet: agentSubnet24Ex(a, onpxeIPs),
 			}
 			m[key] = agg
 		}
@@ -2543,7 +2592,7 @@ func snapshotStores() []*storeAgg {
 		if agg.Seq == "" && a.StoreSeq != "" {
 			agg.Seq = a.StoreSeq
 		}
-		sub := agentSubnet24(a)
+		sub := agentSubnet24Ex(a, onpxeIPs)
 		if agg.Subnet == "" && sub != "" {
 			agg.Subnet = sub
 		}
@@ -2558,7 +2607,7 @@ func snapshotStores() []*storeAgg {
 	for _, a := range agents {
 		var agg *storeAgg
 		key := firstNonEmpty(a.StoreServer, a.StoreName)
-		sub := agentSubnet24(a)
+		sub := agentSubnet24Ex(a, onpxeIPs)
 		if key != "" {
 			agg = m[key]
 		} else if sub != "" {
