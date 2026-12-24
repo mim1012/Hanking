@@ -2221,7 +2221,7 @@
     } else {
       stBody.innerHTML = stores.map(function (s, idx) {
         var srv = s.server || (s.subnet ? s.subnet + ".0/24" : "-");
-        var denom = (s.seats_total > s.our_total) ? s.seats_total : s.our_total;
+        var denom = (s.seats_total > 0) ? s.seats_total : s.our_total;
         var pct = denom > 0 ? Math.round((s.our_online / denom) * 100) : 0;
         var selCls = (fleetSelectedStore === s.name) ? " selected" : "";
         return '<tr class="fleet-row' + selCls + '" data-store="' + escHtml(s.name) + '">' +
