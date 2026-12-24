@@ -2079,7 +2079,8 @@
           our_game: 0,
           broker_total: (seed && seed.broker_total) || 0,
           broker_online: (seed && seed.broker_online) || 0,
-          seats_total: (seed && seed.seats_total) || 0
+          seats_total: (seed && seed.seats_total) || 0,
+          owner: (seed && seed.owner) || ""
         };
       } else if (seed) {
         var cur = storeMap[key];
@@ -2088,6 +2089,7 @@
         if (!cur.server && seed.server) cur.server = seed.server;
         if (!cur.seq && seed.seq) cur.seq = seed.seq;
         if (!cur.subnet && seed.subnet) cur.subnet = seed.subnet;
+        if (!cur.owner && seed.owner) cur.owner = seed.owner;
       }
       return storeMap[key];
     };
@@ -2105,7 +2107,8 @@
         seq: st.seq || "",
         subnet: sub,
         broker_total: st.broker_total || 0,
-        broker_online: st.broker_online || 0
+        broker_online: st.broker_online || 0,
+        owner: st.owner || ""
       });
       if (st.seats_total) entry.seats_total = st.seats_total;
       if (!ourAgentsLoaded) {
@@ -2175,6 +2178,13 @@
 
     var stores = Object.keys(storeMap).map(function (k) { return storeMap[k]; });
     if (unknownEntry) stores.push(unknownEntry);
+    // Server owner (24h peak-backed) wins; live counts fill the gap.
+    stores.forEach(function (s) {
+      if (s.owner) return;
+      var owned = (s.our_online || 0) >= 2;
+      var broker = (s.broker_total || 0) > 0;
+      s.owner = (owned && broker) ? "both" : (owned ? "ours" : (broker ? "onpxe" : ""));
+    });
     stores.sort(function (x, y) {
       var xu = x.name === "(미상)", yu = y.name === "(미상)";
       if (xu !== yu) return xu ? 1 : -1;
