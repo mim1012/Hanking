@@ -2246,13 +2246,13 @@
         var ownCls = s.owner ? (" owner-badge owner-" + s.owner) : "";
         return '<tr class="fleet-row' + selCls + '" data-store="' + escHtml(s.name) + '">' +
           '<td class="mono">' + (idx + 1) + '</td>' +
-          '<td>' + escHtml(s.name) + '</td>' +
+          '<td class="fleet-name-cell">' + escHtml(s.name) + '</td>' +
           '<td>' + escHtml(s.family || "-") + '</td>' +
           '<td><span class="' + ownCls.trim() + '">' + escHtml(ownTxt) + '</span></td>' +
-          '<td class="mono">' + escHtml(srv) + '</td>' +
-          '<td class="mono">' + s.our_online + ' / ' + denom + '</td>' +
-          '<td class="mono">' + s.our_game + '</td>' +
-          '<td class="mono">' + s.broker_online + ' / ' + s.broker_total + '</td>' +
+          '<td class="mono" data-label="' + escHtml(t("fleet.col.server")) + '">' + escHtml(srv) + '</td>' +
+          '<td class="mono" data-label="' + escHtml(t("fleet.col.our")) + '">' + s.our_online + ' / ' + denom + '</td>' +
+          '<td class="mono" data-label="' + escHtml(t("fleet.col.game")) + '">' + s.our_game + '</td>' +
+          '<td class="mono" data-label="' + escHtml(t("fleet.col.broker")) + '">' + s.broker_online + ' / ' + s.broker_total + '</td>' +
           '<td><span class="fleet-bar-wrap"><span class="fleet-bar"><span style="width:' + pct + '%"></span></span><span class="mono">' + pct + '%</span></span></td>' +
         '</tr>';
       }).join("");
