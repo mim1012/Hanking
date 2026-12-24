@@ -2660,6 +2660,9 @@ func snapshotStores() []*storeAgg {
 		if agg == nil {
 			agg = unknown
 		}
+		if agg.Subnet == "" && sub != "" {
+			agg.Subnet = sub
+		}
 		agg.Total++
 		if a.Online {
 			agg.Online++
