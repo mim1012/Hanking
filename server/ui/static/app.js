@@ -1620,8 +1620,8 @@
       shown = shown.filter(function (a) { return a.store_name === selectedStore; });
     }
     if (cardOnly) {
-      // fail-open: 초록(확신) + 후보(_suspect)는 숨기지 않는다 — 라벨 폴백(hgBroker)과 달리 초록 안 줌
-      shown = shown.filter(function (a) { return !!a.game_active || !!a._suspect; });
+      // 뷰어에는 한게임만: 게임 배지가 한게임(game_key === "hangame")인 좌석만 표시
+      shown = shown.filter(function (a) { return a.game_key === "hangame"; });
     }
     if (selectedGame) {
       shown = shown.filter(function (a) { return a.game_key === selectedGame; });
