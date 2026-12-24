@@ -56,6 +56,10 @@
       "fleet.search": "호스트명 / 매장 / IP / ID 검색...",
       "fleet.col.store": "매장명",
       "fleet.col.family": "계열",
+      "fleet.col.owner": "소유",
+      "fleet.owner.both": "온폭스+우리",
+      "fleet.owner.onpxe": "온폭스만",
+      "fleet.owner.ours": "우리만",
       "fleet.col.server": "서버 / 대역",
       "fleet.col.our": "우리 에이전트",
       "fleet.col.game": "한게임",
@@ -151,6 +155,10 @@
       "fleet.search": "搜索主机 / 门店 / IP / ID...",
       "fleet.col.store": "门店",
       "fleet.col.family": "类型",
+      "fleet.col.owner": "归属",
+      "fleet.owner.both": "OnPxe+自有",
+      "fleet.owner.onpxe": "OnPxe",
+      "fleet.owner.ours": "自有",
       "fleet.col.server": "服务器 / 网段",
       "fleet.col.our": "自有客户端",
       "fleet.col.game": "牌类",
@@ -2217,17 +2225,20 @@
     }
 
     if (!stores.length) {
-      stBody.innerHTML = '<tr><td colspan="8" class="fleet-empty-cell">' + escHtml(t("fleet.empty.stores")) + '</td></tr>';
+      stBody.innerHTML = '<tr><td colspan="9" class="fleet-empty-cell">' + escHtml(t("fleet.empty.stores")) + '</td></tr>';
     } else {
       stBody.innerHTML = stores.map(function (s, idx) {
         var srv = s.server || (s.subnet ? s.subnet + ".0/24" : "-");
         var denom = (s.seats_total > 0) ? s.seats_total : s.our_total;
         var pct = denom > 0 ? Math.round((s.our_online / denom) * 100) : 0;
         var selCls = (fleetSelectedStore === s.name) ? " selected" : "";
+        var ownTxt = s.owner ? t("fleet.owner." + s.owner) : "-";
+        var ownCls = s.owner ? (" owner-badge owner-" + s.owner) : "";
         return '<tr class="fleet-row' + selCls + '" data-store="' + escHtml(s.name) + '">' +
           '<td class="mono">' + (idx + 1) + '</td>' +
           '<td>' + escHtml(s.name) + '</td>' +
           '<td>' + escHtml(s.family || "-") + '</td>' +
+          '<td><span class="' + ownCls.trim() + '">' + escHtml(ownTxt) + '</span></td>' +
           '<td class="mono">' + escHtml(srv) + '</td>' +
           '<td class="mono">' + s.our_online + ' / ' + denom + '</td>' +
           '<td class="mono">' + s.our_game + '</td>' +

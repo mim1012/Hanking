@@ -2455,6 +2455,11 @@ type storeAgg struct {
 	BrokerOnline int      `json:"broker_online"`
 	SeatsTotal   int      `json:"seats_total,omitempty"`
 	Seats        []string `json:"seats,omitempty"`
+	// Peak24 = highest OurOnline seen in the last 24h (hourly buckets, persisted
+	// in owner_peaks.json). Owner = ownership class: "both" (onpxe+ours),
+	// "onpxe" (onpxe only), "ours" (ours only), "" (unknown).
+	Peak24 int    `json:"peak24,omitempty"`
+	Owner  string `json:"owner,omitempty"`
 }
 
 func extractSubnet24(ip string) string {
@@ -2521,6 +2526,109 @@ func loadStoreSeats() map[string]int {
 	}
 	_ = json.Unmarshal(b, &out)
 	return out
+}
+
+// ownerPeak = per-store hourly peak of our online agents (24 buckets, hours
+// stored so stale buckets expire). Keeps the ownership class stable when a
+// store closes for the night.
+type ownerPeak struct {
+	H [24]int64 `json:"h"`
+	V [24]int   `json:"v"`
+}
+
+var (
+	ownerPeakMu    sync.Mutex
+	ownerPeakMap   = map[string]*ownerPeak{}
+	ownerPeakInit  bool
+	ownerPeakDirt  bool
+	ownerPeakFlush time.Time
+)
+
+func ownerPeakLoad() {
+	if ownerPeakInit {
+		return
+	}
+	ownerPeakInit = true
+	b, err := os.ReadFile("owner_peaks.json")
+	if err != nil {
+		return
+	}
+	_ = json.Unmarshal(b, &ownerPeakMap)
+}
+
+func ownerPeakSaveLocked() {
+	if !ownerPeakDirt || time.Since(ownerPeakFlush) < 60*time.Second {
+		return
+	}
+	ownerPeakFlush = time.Now()
+	ownerPeakDirt = false
+	out := map[string]*ownerPeak{}
+	for k, p := range ownerPeakMap {
+		for i := 0; i < 24; i++ {
+			if p.V[i] > 0 {
+				out[k] = p
+				break
+			}
+		}
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return
+	}
+	if err := os.WriteFile("owner_peaks.json.tmp", b, 0644); err != nil {
+		return
+	}
+	_ = os.Rename("owner_peaks.json.tmp", "owner_peaks.json")
+}
+
+// ownerPeakTouch records ourOnline for the current hour and returns the max
+// seen over the last 24 hours for this store key.
+func ownerPeakTouch(key string, ourOnline int) int {
+	ownerPeakMu.Lock()
+	defer ownerPeakMu.Unlock()
+	ownerPeakLoad()
+	h := time.Now().Unix() / 3600
+	peak := 0
+	if key != "" {
+		p := ownerPeakMap[key]
+		if p == nil {
+			p = &ownerPeak{}
+			ownerPeakMap[key] = p
+		}
+		idx := int(h % 24)
+		if p.H[idx] != h {
+			p.H[idx] = h
+			p.V[idx] = 0
+		}
+		if ourOnline > p.V[idx] {
+			p.V[idx] = ourOnline
+			ownerPeakDirt = true
+		}
+		for i := 0; i < 24; i++ {
+			if p.H[i] > 0 && h-p.H[i] >= 0 && h-p.H[i] < 24 && p.V[i] > peak {
+				peak = p.V[i]
+			}
+		}
+	}
+	ownerPeakSaveLocked()
+	return peak
+}
+
+// ownerClass maps (our online / peak24, onpxe seats present) to an ownership
+// class. "owned" = our agents online >= 2 now or >= 2 at some point in the
+// last 24h.
+func ownerClass(ourOnline, peak24, brokerTotal int) string {
+	owned := ourOnline >= 2 || peak24 >= 2
+	broker := brokerTotal > 0
+	switch {
+	case owned && broker:
+		return "both"
+	case owned:
+		return "ours"
+	case broker:
+		return "onpxe"
+	}
+	return ""
 }
 
 // loadOnpxeSeatIPs maps onpxe broker agent_id → seat public IP using
@@ -2697,6 +2805,15 @@ func snapshotStores() []*storeAgg {
 				v.SeatsTotal = n
 			}
 		}
+		pk := v.Subnet
+		if pk == "" {
+			pk = v.Name
+		}
+		if v.Name == "(미상)" {
+			pk = ""
+		}
+		v.Peak24 = ownerPeakTouch(pk, v.OurOnline)
+		v.Owner = ownerClass(v.OurOnline, v.Peak24, v.BrokerTotal)
 		out = append(out, v)
 	}
 	if unknown.Total > 0 {
