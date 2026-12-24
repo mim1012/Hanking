@@ -2453,6 +2453,7 @@ type storeAgg struct {
 	OurGame      int      `json:"our_game"`
 	BrokerTotal  int      `json:"broker_total"`
 	BrokerOnline int      `json:"broker_online"`
+	SeatsTotal   int      `json:"seats_total,omitempty"`
 	Seats        []string `json:"seats,omitempty"`
 }
 
@@ -2502,6 +2503,19 @@ func agentSubnet24(a *Agent) string {
 func loadStoreNames() map[string]string {
 	out := map[string]string{}
 	b, err := os.ReadFile("store_names.json")
+	if err != nil {
+		return out
+	}
+	_ = json.Unmarshal(b, &out)
+	return out
+}
+
+// loadStoreSeats reads optional subnet→total-seat-count from store_seats.json (cwd).
+// The dashboard shows our agents as online / seats_total so the denominator is the
+// whole store (all seats), not only the seats that already run our agent.
+func loadStoreSeats() map[string]int {
+	out := map[string]int{}
+	b, err := os.ReadFile("store_seats.json")
 	if err != nil {
 		return out
 	}
@@ -2562,6 +2576,8 @@ func snapshotStores() []*storeAgg {
 	subnetToKey := map[string]string{}
 	unknown := &storeAgg{Name: "(미상)"}
 	onpxeIPs := loadOnpxeSeatIPs()
+	names := loadStoreNames()
+	seats := loadStoreSeats()
 
 	// Pass 1: register explicitly named/server-tagged stores and their /24 subnet index.
 	for _, a := range agents {
@@ -2601,6 +2617,22 @@ func snapshotStores() []*storeAgg {
 				subnetToKey[sub] = key
 			}
 		}
+	}
+
+	// Pass 1b: store_names.json (subnet→store-name) extends the subnet index so seats
+	// without store identity (LW/onpxe seats never carry PFGameDisk logs) attach to a
+	// named store instead of spawning a bare "X.X.X.0/24" bucket row.
+	for sub, nm := range names {
+		if sub == "" || nm == "" {
+			continue
+		}
+		if _, ok := subnetToKey[sub]; ok {
+			continue
+		}
+		if m[nm] == nil {
+			m[nm] = &storeAgg{Name: nm}
+		}
+		subnetToKey[sub] = nm
 	}
 
 	// Pass 2: assign every agent to its store, matching /24 store, fallback /24 bucket, or (미상).
@@ -2652,12 +2684,14 @@ func snapshotStores() []*storeAgg {
 	}
 	agentsMu.RUnlock()
 
-	names := loadStoreNames()
 	out := make([]*storeAgg, 0, len(m)+1)
 	for _, v := range m {
 		if v.Subnet != "" {
 			if nm := names[v.Subnet]; nm != "" && (v.Name == "" || strings.HasSuffix(v.Name, ".0/24")) {
 				v.Name = nm
+			}
+			if n := seats[v.Subnet]; n > 0 && n > v.SeatsTotal {
+				v.SeatsTotal = n
 			}
 		}
 		out = append(out, v)

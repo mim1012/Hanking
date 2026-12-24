@@ -2070,7 +2070,8 @@
           our_online: 0,
           our_game: 0,
           broker_total: (seed && seed.broker_total) || 0,
-          broker_online: (seed && seed.broker_online) || 0
+          broker_online: (seed && seed.broker_online) || 0,
+          seats_total: (seed && seed.seats_total) || 0
         };
       } else if (seed) {
         var cur = storeMap[key];
@@ -2098,6 +2099,7 @@
         broker_total: st.broker_total || 0,
         broker_online: st.broker_online || 0
       });
+      if (st.seats_total) entry.seats_total = st.seats_total;
       if (!ourAgentsLoaded) {
         entry.our_total = st.our_total || 0;
         entry.our_online = st.our_online || 0;
@@ -2219,14 +2221,15 @@
     } else {
       stBody.innerHTML = stores.map(function (s, idx) {
         var srv = s.server || (s.subnet ? s.subnet + ".0/24" : "-");
-        var pct = s.our_total > 0 ? Math.round((s.our_online / s.our_total) * 100) : 0;
+        var denom = (s.seats_total > s.our_total) ? s.seats_total : s.our_total;
+        var pct = denom > 0 ? Math.round((s.our_online / denom) * 100) : 0;
         var selCls = (fleetSelectedStore === s.name) ? " selected" : "";
         return '<tr class="fleet-row' + selCls + '" data-store="' + escHtml(s.name) + '">' +
           '<td class="mono">' + (idx + 1) + '</td>' +
           '<td>' + escHtml(s.name) + '</td>' +
           '<td>' + escHtml(s.family || "-") + '</td>' +
           '<td class="mono">' + escHtml(srv) + '</td>' +
-          '<td class="mono">' + s.our_online + ' / ' + s.our_total + '</td>' +
+          '<td class="mono">' + s.our_online + ' / ' + denom + '</td>' +
           '<td class="mono">' + s.our_game + '</td>' +
           '<td class="mono">' + s.broker_online + ' / ' + s.broker_total + '</td>' +
           '<td><span class="fleet-bar-wrap"><span class="fleet-bar"><span style="width:' + pct + '%"></span></span><span class="mono">' + pct + '%</span></span></td>' +
