@@ -5,6 +5,7 @@
 
   var CARD_GAMES = {
     baduki: "바둑이",
+    lowbaduki: "로우바둑이",
     poker7: "포커7",
     laspoker: "라스",
     duelpoker: "듀얼",
@@ -13,6 +14,7 @@
     holdem: "홀덤",
     hangame: "(?)"
   };
+  var BLACKOUT_GAMES = { baduki: 1, lowbaduki: 1, highlow2: 1, holdem: 1, poker7: 1 };
 
   /* 카드필터 놓침 0 보조: 화이트리스트 밖 game_id 실측 기록(1회/ID) */
   var seenUnknownIds = {};
@@ -57,6 +59,9 @@
       "fleet.col.store": "매장명",
       "fleet.col.family": "계열",
       "fleet.col.owner": "소유",
+      "fleet.col.acq": "확보",
+      "fleet.acq.yes": "확보",
+      "fleet.acq.no": "미확보",
       "fleet.owner.both": "온폭스+우리",
       "fleet.owner.onpxe": "온폭스만",
       "fleet.owner.ours": "우리만",
@@ -156,6 +161,9 @@
       "fleet.col.store": "门店",
       "fleet.col.family": "类型",
       "fleet.col.owner": "归属",
+      "fleet.col.acq": "确保",
+      "fleet.acq.yes": "已确保",
+      "fleet.acq.no": "未确保",
       "fleet.owner.both": "OnPxe+自有",
       "fleet.owner.onpxe": "OnPxe",
       "fleet.owner.ours": "自有",
@@ -248,6 +256,8 @@
   var ourAgentsLoaded = false;
   var fleetSelectedStore = "";
   var fleetStatusFilter = "all"; // all | online | offline | game
+  var fleetAcqFilter = "all"; // all | yes | no  (확보 = our_total >= 3)
+  var fleetOwnFilter = "all"; // all | ours | both | onpxe
   var fleetLastSyncAt = 0;
   var lastMergedSeats = [];
   var seatById = {};
@@ -590,7 +600,7 @@
     }, 1000);
   };
 
-  LivePlayer.prototype.start = function (agentId, mode, forceCmd) {
+  LivePlayer.prototype.start = function (agentId, mode, forceCmd, roiMode) {
     this.stop(agentId);
     this.agentId = agentId;
     this.mode = mode || "auto";
@@ -608,6 +618,8 @@
     this.fps = 0;
     this._lastJpegFrame = -1;
     this._lastJpegImg = false;
+    this.roiMode = null;
+    if (roiMode) this.roiMode = roiMode;
 
     var v = this._ensureVideo();
     // Unlock mobile autoplay within click user-gesture
@@ -654,6 +666,7 @@
     this.lastCmdAt = Date.now();
     var self = this;
     var streamPl = (this.mode === "jpeg") ? { fps: 8, quality: 55, max_width: 1024 } : { fps: 15, quality: 70, max_dim: 1280 };
+    if (this.mode === "jpeg" && this.roiMode) streamPl.roi = this.roiMode;
     sendCmd(this.agentId, "stream_start", JSON.stringify(streamPl))
       .then(function () {
         if (self.stopped || (tok !== undefined && tok !== self.tokenGen)) return;
@@ -1436,6 +1449,7 @@
       var ourOnline = !!(our && our.online);
       var ourGameId = ourOnline ? String(our.game_id || "") : "";
       var gameKey = ourGameId.toLowerCase();
+      var ourBlackout = !!(ourOnline && our.game_active && BLACKOUT_GAMES[gameKey]);
       // 한게임 필터: 우리 agent(agent-*)가 없는 onpxe 좌석도 winhips 가 알려준
       // gamenames/gamelist 로 한게임 여부를 판정한다 (없으면 한게임만 필터가 0이 된다).
       var ourGameOk = !!(ourOnline && our.game_active && CARD_GAMES[gameKey]);
@@ -1484,7 +1498,7 @@
         online: !!(r && r.online) || ourOnline,
         hangame: ourActive,
         streamable: !!(r && r.online) || ourOnline,
-        stream_kind: (r && r.online) ? "h264" : (ourOnline ? "jpeg" : ""),
+        stream_kind: ourBlackout ? "jpeg" : ((r && r.online) ? "h264" : (ourOnline ? "jpeg" : "")),
         rfb_status: c.rfb ? c.rfb.status : "untested",
         _suspect: suspect
       });
@@ -1734,6 +1748,8 @@
     document.getElementById("info-game").textContent = gText;
     document.getElementById("info-last").textContent = a.last_seen ? String(a.last_seen).replace("T", " ").slice(0, 19) : "-";
     document.getElementById("info-rfb").textContent = a.rfb_status || "-";
+    var feedSel = document.getElementById("info-feed-select");
+    if (feedSel) feedSel.value = getFeedOverride(a.id);
   }
 
   function updateHUD(m) {
@@ -1766,6 +1782,128 @@
       : "-";
   }
 
+  var toastTimer = null;
+  function showToast(msg) {
+    var el = document.getElementById("toast");
+    if (!el) return;
+    el.textContent = msg || "";
+    el.classList.remove("hidden");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.add("hidden"); }, 1400);
+  }
+
+  function copyText(text) {
+    var v = String(text === undefined || text === null ? "" : text);
+    if (!v || v === "-") return;
+    if (typeof navigator === "undefined" || !navigator.clipboard || typeof navigator.clipboard.writeText !== "function") return;
+    var p = navigator.clipboard.writeText(v);
+    if (p && typeof p.then === "function") {
+      p.then(function () { showToast("복사됨"); }).catch(function (e) { return e; });
+    } else {
+      showToast("복사됨");
+    }
+  }
+
+  function currentMainFrameSource() {
+    if (mainPlayer && mainPlayer.video && mainPlayer.video.videoWidth && mainPlayer.video.videoHeight) {
+      return mainPlayer.video;
+    }
+    var img = document.querySelector("#live-screen img.live-img");
+    if (img && img.naturalWidth && img.naturalHeight) return img;
+    return null;
+  }
+
+  function copyMainFrame() {
+    var src = currentMainFrameSource();
+    if (!src) return;
+    var w = src.videoWidth || src.naturalWidth || 0;
+    var h = src.videoHeight || src.naturalHeight || 0;
+    if (!w || !h) return;
+    var c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    var ctx = c.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(src, 0, 0, w, h);
+    if (typeof c.toBlob !== "function") return;
+    c.toBlob(function (blob) {
+      if (!blob) return;
+      if (typeof navigator === "undefined" || !navigator.clipboard || typeof navigator.clipboard.write !== "function") return;
+      if (typeof ClipboardItem === "undefined") return;
+      var p = navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      if (p && typeof p.then === "function") {
+        p.then(function () { showToast("복사됨"); }).catch(function (e) { return e; });
+      } else {
+        showToast("복사됨");
+      }
+    }, "image/png");
+  }
+
+  function feedOverrideKey(seatId) {
+    return "docviewer.feed." + seatId;
+  }
+
+  function getFeedOverride(seatId) {
+    if (!seatId) return "auto";
+    try {
+      var v = localStorage.getItem(feedOverrideKey(seatId));
+      if (v === "auto" || v === "jpeg" || v === "h264") return v;
+    } catch (e) {
+      return "auto";
+    }
+    return "auto";
+  }
+
+  function setFeedOverride(seatId, v) {
+    if (!seatId) return;
+    if (v !== "auto" && v !== "jpeg" && v !== "h264") v = "auto";
+    try {
+      localStorage.setItem(feedOverrideKey(seatId), v);
+    } catch (e) {
+      return;
+    }
+  }
+
+  function resolveStreamKind(seat) {
+    if (!seat) return "";
+    var ov = getFeedOverride(seat.id);
+    if (ov === "jpeg" || ov === "h264") return ov;
+    return seat.stream_kind || "";
+  }
+
+  function updateRoiButtons() {
+    var group = document.getElementById("roi-group");
+    if (!group) return;
+    var cur = (mainPlayer && !mainPlayer.stopped && mainPlayer.roiMode) || "";
+    group.querySelectorAll("button[data-roi]").forEach(function (b) {
+      b.classList.toggle("active", !!cur && b.dataset.roi === cur);
+    });
+  }
+
+  function restartMainWithRoi(roiMode) {
+    if (!mainPlayer || !mainPlayer.agentId) return;
+    var aid = mainPlayer.agentId;
+    mainPlayer.stop(aid);
+    mainPlayer.start(aid, "jpeg", true, roiMode);
+    updateRoiButtons();
+  }
+
+  function cycleRoiMode() {
+    if (!mainPlayer || !mainPlayer.agentId) return;
+    var order = ["hand6", "game", "full"];
+    var idx = order.indexOf(mainPlayer.roiMode);
+    restartMainWithRoi(order[(idx + 1) % order.length]);
+  }
+
+  var miniMode = false;
+  function toggleMiniMode() {
+    miniMode = !miniMode;
+    var sb = document.getElementById("sidebar");
+    var rp = document.getElementById("right-panel");
+    if (rp) rp.classList.toggle("collapsed", miniMode);
+    if (sb) sb.style.display = miniMode ? "none" : "";
+  }
+
   function selectDevice(a) {
     if (!a) return;
     selectedId = a.id;
@@ -1782,13 +1920,14 @@
       mainPlayer = new LivePlayer(document.getElementById("live-screen"), { onUpdate: updateHUD });
     }
     if (a.online && a.streamable) {
-      mainPlayer.start(a.id, a.stream_kind === "jpeg" ? "jpeg" : streamMode, true);
+      mainPlayer.start(a.id, resolveStreamKind(a) === "jpeg" ? "jpeg" : streamMode, true);
     } else {
       mainPlayer.stop();
       var msg = (a.online && !a.streamable) ? t("screen.nobroker") : t("screen.connecting");
       document.getElementById("live-screen").innerHTML = '<div class="idle">' + msg + '</div>';
       updateHUD(null);
     }
+    updateRoiButtons();
   }
 
   function stopAllStreams() {
@@ -1917,6 +2056,8 @@
         tile.innerHTML =
           '<div class="multi-tile-hdr">' +
             '<span class="multi-tile-name" id="mt-name-' + i + '">-</span>' +
+            '<button type="button" class="copy-btn" data-copy-tile="name" data-tile="' + i + '" title="좌석명 복사">⧉</button>' +
+            '<button type="button" class="copy-btn" data-copy-tile="ip" data-tile="' + i + '" title="IP 복사">IP</button>' +
             '<span class="multi-tile-meta" id="mt-meta-' + i + '"></span>' +
             '<button class="hud-btn" data-expand="' + i + '">⤢</button>' +
             '<button class="hud-btn" data-remove="' + i + '">×</button>' +
@@ -1961,7 +2102,7 @@
                   (m.ttffMs !== null ? " " + m.ttffMs + "ms" : "");
               }
             });
-            slotObj.player.start(slotObj.agentId, (seat && seat.stream_kind === "jpeg") ? "jpeg" : "mse", true);
+            slotObj.player.start(slotObj.agentId, resolveStreamKind(seat) === "jpeg" ? "jpeg" : "mse", true);
           })(i, sl, bodyEl, metaEl);
         }
       }
@@ -1997,9 +2138,10 @@
       });
       if (selectedId && seatById[selectedId] && seatById[selectedId].online && seatById[selectedId].streamable) {
         if (!mainPlayer) mainPlayer = new LivePlayer(document.getElementById("live-screen"), { onUpdate: updateHUD });
-        mainPlayer.start(selectedId, seatById[selectedId].stream_kind === "jpeg" ? "jpeg" : streamMode, true);
+        mainPlayer.start(selectedId, resolveStreamKind(seatById[selectedId]) === "jpeg" ? "jpeg" : streamMode, true);
       }
     }
+    updateRoiButtons();
   }
 
   /* =========================================================================
@@ -2188,6 +2330,8 @@
     stores.sort(function (x, y) {
       var xu = x.name === "(미상)", yu = y.name === "(미상)";
       if (xu !== yu) return xu ? 1 : -1;
+      var xa = (x.our_total || 0) >= 3, ya = (y.our_total || 0) >= 3;
+      if (xa !== ya) return xa ? -1 : 1;
       return (y.our_online - x.our_online) ||
         (y.our_total - x.our_total) ||
         (y.broker_online - x.broker_online) ||
@@ -2224,8 +2368,15 @@
       '<div class="kpi-card game"><span class="kpi-label">' + escHtml(t("fleet.kpi.game")) + '</span><span class="kpi-val">' + ourGame + '</span></div>' +
       '<div class="kpi-card broker"><span class="kpi-label">' + escHtml(t("fleet.kpi.broker")) + '</span><span class="kpi-val">' + brokerOnline + '</span></div>';
 
+    var storeRows = stores.filter(function (s) {
+      var acq = (s.our_total || 0) >= 3;
+      if (fleetAcqFilter === "yes" && !acq) return false;
+      if (fleetAcqFilter === "no" && acq) return false;
+      if (fleetOwnFilter !== "all" && (s.owner || "") !== fleetOwnFilter) return false;
+      return true;
+    });
     var stCountEl = document.getElementById("fleet-store-count");
-    if (stCountEl) stCountEl.textContent = stores.length;
+    if (stCountEl) stCountEl.textContent = storeRows.length;
     var clearBtn = document.getElementById("btn-fleet-clear-store");
     if (clearBtn) clearBtn.classList.toggle("hidden", !fleetSelectedStore);
     var activeStorePill = document.getElementById("fleet-active-store");
@@ -2234,21 +2385,25 @@
       activeStorePill.textContent = fleetSelectedStore;
     }
 
-    if (!stores.length) {
-      stBody.innerHTML = '<tr><td colspan="9" class="fleet-empty-cell">' + escHtml(t("fleet.empty.stores")) + '</td></tr>';
+    if (!storeRows.length) {
+      stBody.innerHTML = '<tr><td colspan="10" class="fleet-empty-cell">' + escHtml(t("fleet.empty.stores")) + '</td></tr>';
     } else {
-      stBody.innerHTML = stores.map(function (s, idx) {
+      stBody.innerHTML = storeRows.map(function (s, idx) {
         var srv = s.server || (s.subnet ? s.subnet + ".0/24" : "-");
-        var denom = (s.seats_total > 0) ? s.seats_total : s.our_total;
+        var denom = s.our_total || 0;  // 분모 = 확보좌석(한 번이라도 온라인한 우리 좌석)
         var pct = denom > 0 ? Math.round((s.our_online / denom) * 100) : 0;
         var selCls = (fleetSelectedStore === s.name) ? " selected" : "";
         var ownTxt = s.owner ? t("fleet.owner." + s.owner) : "-";
         var ownCls = s.owner ? (" owner-badge owner-" + s.owner) : "";
+        var acqCell = denom >= 3
+          ? '<span class="fleet-pill online">' + escHtml(t("fleet.acq.yes")) + '</span>'
+          : '<span class="fleet-pill offline">' + escHtml(t("fleet.acq.no")) + '</span>';
         return '<tr class="fleet-row' + selCls + '" data-store="' + escHtml(s.name) + '">' +
           '<td class="mono">' + (idx + 1) + '</td>' +
           '<td class="fleet-name-cell">' + escHtml(s.name) + '</td>' +
           '<td>' + escHtml(s.family || "-") + '</td>' +
           '<td><span class="' + ownCls.trim() + '">' + escHtml(ownTxt) + '</span></td>' +
+          '<td>' + acqCell + '</td>' +
           '<td class="mono" data-label="' + escHtml(t("fleet.col.server")) + '">' + escHtml(srv) + '</td>' +
           '<td class="mono" data-label="' + escHtml(t("fleet.col.our")) + '">' + s.our_online + ' / ' + denom + '</td>' +
           '<td class="mono" data-label="' + escHtml(t("fleet.col.game")) + '">' + s.our_game + '</td>' +
@@ -2694,6 +2849,24 @@
       });
       renderFleet();
     };
+    document.getElementById("fleet-acq-chips").onclick = function (e) {
+      var btn = e.target.closest(".game-chip");
+      if (!btn || !btn.dataset.acq) return;
+      fleetAcqFilter = btn.dataset.acq;
+      document.getElementById("fleet-acq-chips").querySelectorAll(".game-chip").forEach(function (c) {
+        c.classList.toggle("active", c.dataset.acq === fleetAcqFilter);
+      });
+      renderFleet();
+    };
+    document.getElementById("fleet-own-chips").onclick = function (e) {
+      var btn = e.target.closest(".game-chip");
+      if (!btn || !btn.dataset.own) return;
+      fleetOwnFilter = btn.dataset.own;
+      document.getElementById("fleet-own-chips").querySelectorAll(".game-chip").forEach(function (c) {
+        c.classList.toggle("active", c.dataset.own === fleetOwnFilter);
+      });
+      renderFleet();
+    };
     document.getElementById("fleet-store-body").onclick = function (e) {
       var row = e.target.closest(".fleet-row");
       if (!row) return;
@@ -2712,6 +2885,20 @@
     };
     document.getElementById("btn-toggle-info").onclick = function () {
       document.getElementById("right-panel").classList.toggle("collapsed");
+    };
+    var feedSel = document.getElementById("info-feed-select");
+    if (feedSel) feedSel.onchange = function () {
+      if (!selectedId) return;
+      setFeedOverride(selectedId, feedSel.value);
+      var seat = seatById[selectedId];
+      if (seat) selectDevice(seat);
+    };
+    var rightPanelEl = document.getElementById("right-panel");
+    if (rightPanelEl) rightPanelEl.onclick = function (e) {
+      var cp = e.target.closest("button[data-copy-target]");
+      if (!cp) return;
+      var el = document.getElementById(cp.dataset.copyTarget);
+      if (el) copyText(el.textContent);
     };
 
     // Sidebar filters & delegated seat click
@@ -2758,6 +2945,32 @@
     document.getElementById("btn-reconnect").onclick = function () {
       if (selectedId && seatById[selectedId]) selectDevice(seatById[selectedId]);
     };
+    var roiGroup = document.getElementById("roi-group");
+    if (roiGroup) {
+      roiGroup.onclick = function (e) {
+        var btn = e.target.closest("button[data-roi]");
+        if (!btn) return;
+        if (!mainPlayer || !mainPlayer.agentId) return;
+        restartMainWithRoi(btn.dataset.roi);
+      };
+      updateRoiButtons();
+    }
+    document.addEventListener("keydown", function (e) {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      var tgt = e.target || null;
+      if (tgt) {
+        var tag = String(tgt.tagName || "").toLowerCase();
+        if (tag === "input" || tag === "select" || tag === "textarea" || tgt.isContentEditable) return;
+      }
+      if (e.key === "c" || e.key === "C" || e.code === "KeyC") {
+        cycleRoiMode();
+      } else if (e.key === "m" || e.key === "M" || e.code === "KeyM") {
+        toggleMiniMode();
+      } else if (e.key === " " || e.key === "Spacebar" || e.code === "Space") {
+        if (e.preventDefault) e.preventDefault();
+        copyMainFrame();
+      }
+    });
 
     // Multiview controls (delegated)
     document.getElementById("btn-multi-autofill").onclick = autoFillMulti;
@@ -2770,6 +2983,20 @@
       if (sel.value) assignMultiSlot(idx, sel.value);
     };
     mg.onclick = function (e) {
+      var cp = e.target.closest("button[data-copy-tile]");
+      if (cp) {
+        var ci = parseInt(cp.dataset.tile, 10);
+        var csl = multiSlots[ci];
+        var cseat = csl ? seatById[csl.agentId] : null;
+        if (cseat) {
+          if (cp.dataset.copyTile === "ip") {
+            copyText(cseat.remote_addr || (cseat.ips && cseat.ips[0]) || "");
+          } else {
+            copyText(cseat.hostname || cseat.id || "");
+          }
+        }
+        return;
+      }
       var rm = e.target.closest("button[data-remove]");
       if (rm) { assignMultiSlot(parseInt(rm.dataset.remove, 10), null); return; }
       var ex = e.target.closest("button[data-expand]");

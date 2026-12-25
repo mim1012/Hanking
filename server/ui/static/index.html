@@ -114,6 +114,11 @@
               <button class="hud-btn" data-mode="mse">MSE</button>
               <button class="hud-btn" data-mode="webrtc">RTC</button>
             </div>
+            <div class="roi-group" id="roi-group" title="ROI 보기">
+              <button class="hud-btn" data-roi="hand6">6시 패</button>
+              <button class="hud-btn" data-roi="game">게임창</button>
+              <button class="hud-btn" data-roi="full">전체</button>
+            </div>
             <button class="hud-btn" id="btn-fit" data-i18n="hud.fit">맞춤</button>
             <button class="hud-btn" id="btn-add-multi" data-i18n="hud.addmulti">+2×2</button>
             <button class="hud-btn" id="btn-snap" data-i18n="hud.snap">스냅샷</button>
@@ -158,6 +163,19 @@
               <span class="badge" id="fleet-store-count">0</span>
               <button class="hud-btn hidden" id="btn-fleet-clear-store" data-i18n="fleet.clearstore">필터 해제</button>
             </div>
+            <div class="fleet-controls">
+              <div class="fleet-chips" id="fleet-acq-chips">
+                <button type="button" class="game-chip active" data-acq="all" data-i18n="fleet.filter.all">전체</button>
+                <button type="button" class="game-chip" data-acq="yes" data-i18n="fleet.acq.yes">확보</button>
+                <button type="button" class="game-chip" data-acq="no" data-i18n="fleet.acq.no">미확보</button>
+              </div>
+              <div class="fleet-chips" id="fleet-own-chips">
+                <button type="button" class="game-chip active" data-own="all" data-i18n="fleet.filter.all">전체</button>
+                <button type="button" class="game-chip" data-own="ours" data-i18n="fleet.owner.ours">우리만</button>
+                <button type="button" class="game-chip" data-own="both" data-i18n="fleet.owner.both">온폭스+우리</button>
+                <button type="button" class="game-chip" data-own="onpxe" data-i18n="fleet.owner.onpxe">온폭스만</button>
+              </div>
+            </div>
             <div class="fleet-table-wrap">
               <table class="fleet-table" id="fleet-store-table">
                 <thead>
@@ -166,6 +184,7 @@
                     <th data-i18n="fleet.col.store">매장명</th>
                     <th data-i18n="fleet.col.family">계열</th>
                     <th data-i18n="fleet.col.owner">소유</th>
+                    <th data-i18n="fleet.col.acq">확보</th>
                     <th data-i18n="fleet.col.server">서버 / 대역</th>
                     <th data-i18n="fleet.col.our">우리 에이전트</th>
                     <th data-i18n="fleet.col.game">한게임</th>
@@ -230,16 +249,29 @@
       <div class="panel-section">
         <div class="panel-section-header" data-i18n="info.title">장비 정보</div>
         <div class="panel-section-body">
-          <div class="panel-row"><span class="panel-label" data-i18n="info.host">호스트명</span><span class="panel-value" id="info-host">-</span></div>
+          <div class="panel-row"><span class="panel-label" data-i18n="info.host">호스트명</span><span class="copy-wrap"><span class="panel-value" id="info-host">-</span><button type="button" class="copy-btn" data-copy-target="info-host" title="복사">⧉</button></span></div>
           <div class="panel-row"><span class="panel-label" data-i18n="info.store">매장</span><span class="panel-value" id="info-store">-</span></div>
-          <div class="panel-row"><span class="panel-label" data-i18n="info.addr">공인 IP</span><span class="panel-value mono" id="info-addr">-</span></div>
-          <div class="panel-row"><span class="panel-label" data-i18n="info.ips">로컬 IP</span><span class="panel-value mono" id="info-ips">-</span></div>
+          <div class="panel-row"><span class="panel-label" data-i18n="info.addr">공인 IP</span><span class="copy-wrap"><span class="panel-value mono" id="info-addr">-</span><button type="button" class="copy-btn" data-copy-target="info-addr" title="복사">⧉</button></span></div>
+          <div class="panel-row"><span class="panel-label" data-i18n="info.ips">로컬 IP</span><span class="copy-wrap"><span class="panel-value mono" id="info-ips">-</span><button type="button" class="copy-btn" data-copy-target="info-ips" title="복사">⧉</button></span></div>
           <div class="panel-row"><span class="panel-label" data-i18n="info.user">사용자</span><span class="panel-value" id="info-user">-</span></div>
           <div class="panel-row"><span class="panel-label" data-i18n="info.os">OS</span><span class="panel-value" id="info-os">-</span></div>
           <div class="panel-row"><span class="panel-label" data-i18n="info.verpid">버전 / PID</span><span class="panel-value mono" id="info-ver-pid">-</span></div>
           <div class="panel-row"><span class="panel-label" data-i18n="info.state">상태</span><span class="panel-value" id="info-state">-</span></div>
           <div class="panel-row"><span class="panel-label" data-i18n="info.agentid">에이전트 ID</span><span class="panel-value mono" id="info-agent-id">-</span></div>
           <div class="panel-row"><span class="panel-label" data-i18n="info.status">스트림 ID</span><span class="panel-value mono" id="info-id">-</span></div>
+        </div>
+      </div>
+      <div class="panel-section">
+        <div class="panel-section-header">피드 소스</div>
+        <div class="panel-section-body">
+          <div class="panel-row">
+            <span class="panel-label">스트림</span>
+            <select id="info-feed-select" class="feed-select">
+              <option value="auto">자동</option>
+              <option value="jpeg">우리 에이전트</option>
+              <option value="h264">온폭스</option>
+            </select>
+          </div>
         </div>
       </div>
       <div class="panel-section">
@@ -263,6 +295,8 @@
     </div>
   </div>
 </div>
+
+<div id="toast" class="toast hidden"></div>
 
 <script src="/app.js"></script>
 </body>
